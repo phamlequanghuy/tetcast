@@ -12,6 +12,7 @@ STRATEGY.md
 
 # Test-quality audit artifacts (mutation testing — local only)
 .mutmut-cache
+*.bak            # mutmut writes <file>.bak while mutating; never commit one
 mutation_report.txt
 mutation_recheck.txt
 mutation_new_modules.txt

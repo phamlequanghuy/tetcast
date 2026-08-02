@@ -195,7 +195,17 @@ def test_pipeline_runs_unchanged_without_any_driver_plan() -> None:
 
 
 def test_future_drivers_are_scoped_per_sku() -> None:
-    """A plan naming one SKU must not leak onto another SKU."""
+    """A plan naming one SKU must lift THAT SKU and leave the other alone.
+
+    Asserting only "it ran and both SKUs appear" is not enough: a scope filter
+    inverted to ``!=`` still returns two SKUs and still runs clean, it just
+    hands every SKU somebody else's promo plan. That exact mutation shipped
+    once. So the test has to check WHICH SKU moved.
+
+    Both SKUs have identical history. The plan promotes SKU001 only, so
+    SKU001 must forecast higher than SKU002 — and under the inverted filter
+    the comparison flips, failing loudly.
+    """
     raw = _raw_with_promo()
     other = raw.copy()
     other["sku"] = "SKU002"
@@ -213,4 +223,16 @@ def test_future_drivers_are_scoped_per_sku() -> None:
         candidate_models=["linear_regression"], future_drivers=plan,
     )
     assert not result["blocked"]
-    assert set(result["forecast"]["sku"]) == {"SKU001", "SKU002"}
+
+    forecast = result["forecast"]
+    assert set(forecast["sku"]) == {"SKU001", "SKU002"}
+    assert set(forecast["best_model"]) == {"linear_regression"}, (
+        "selection fell back; promo scoping untested"
+    )
+
+    promoted = forecast[forecast["sku"] == "SKU001"]["baseline_forecast"].sum()
+    untouched = forecast[forecast["sku"] == "SKU002"]["baseline_forecast"].sum()
+    assert promoted > untouched, (
+        f"the plan targeted SKU001 but SKU001={promoted} is not above "
+        f"SKU002={untouched} — the scope filter is not narrowing correctly"
+    )

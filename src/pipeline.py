@@ -154,7 +154,7 @@ def _scoped_future_drivers(
     frame = future_drivers
     for col, value in scope.items():
         if col in frame.columns:
-            frame = frame[frame[col].astype(str) != str(value)]
+            frame = frame[frame[col].astype(str) == str(value)]
     return frame if not frame.empty else None
 
 

@@ -1,0 +1,555 @@
+"""Streamlit UI — a THIN display layer over the headless engine.
+
+Hard rule: this file contains NO forecasting/business logic. It only (1) collects
+user input, (2) CALLS engine functions, and (3) displays results. Any numbers it
+shows are either returned by the engine or trivial display-level rollups
+(groupby/mean) of engine output — it never re-runs a forecast. The engine
+(src/pipeline.py and the modules it wires) holds all logic, so this layer can be
+swapped for a web/SaaS front end without touching the core.
+"""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+from pathlib import Path
+
+# `streamlit run src/ui/app.py` puts this file's directory on sys.path, not the
+# project root, so the `src` package isn't importable. Put the project root
+# (src/ui/app.py -> parents[2]) on sys.path BEFORE any `from src...` import.
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+import altair as alt
+import pandas as pd
+import streamlit as st
+
+from src.adjustment.overrides import (
+    MANUAL_ADD,
+    MANUAL_SET,
+    PROMO_UPLIFT,
+    Override,
+    apply_overrides,
+)
+from src.aggregation.aggregator import aggregate_sales
+from src.calendar.features import COL_TET_YEAR, add_tet_features
+from src.comparison.report import (
+    COL_DELTA_PCT,
+    COL_TET,
+    COL_TET_DELTA_PCT,
+    COL_TOTAL,
+    alignment_warnings,
+    comparison_summary,
+    comparison_wide,
+)
+from src.comparison.scenarios import COL_SCENARIO, Scenario, run_scenarios
+from src.export.comparison_exporter import (
+    export_comparison_csv,
+    export_comparison_excel,
+)
+from src.export.csv_exporter import export_csv
+from src.ingestion.data_type import SELL_IN, SELL_OUT
+from src.export.excel_exporter import export_excel
+from src.export.powerbi_exporter import export_powerbi
+from src.pipeline import run_forecast
+
+_LEVEL_ICON = {"error": "🔴", "warning": "🟠", "info": "🔵"}
+_WMAPE_COLS = ("wmape", "wmape_tet", "wmape_nontet")
+
+# Layout-only styling: with layout="wide" the page uses the full width; this CSS
+# constrains the main content to a centred, comfortable max-width (so it does not
+# drift to one side) and bumps the base font size for demo readability.
+_CSS = """
+<style>
+.block-container { max-width: 1080px; margin: 0 auto; padding-top: 2.2rem; padding-bottom: 3rem; }
+html, body, [data-testid="stAppViewContainer"] { font-size: 16px; }
+.stMarkdown p, .stMarkdown li, [data-testid="stCaptionContainer"] p { font-size: 1.05rem; line-height: 1.55; }
+[data-testid="stMetricValue"] { font-size: 2.1rem; }
+[data-testid="stMetricLabel"] { font-size: 1rem; }
+h1 { font-size: 2.3rem; }
+h2 { font-size: 1.6rem; }
+</style>
+"""
+
+
+def _inject_css() -> None:
+    """Inject layout/readability CSS (no logic — presentation only)."""
+    st.markdown(_CSS, unsafe_allow_html=True)
+
+
+def _show_warnings(messages: list) -> None:
+    """Render graded engine messages with colour."""
+    if not messages:
+        st.success("No warnings.")
+        return
+    for msg in messages:
+        level = getattr(msg, "level", "info")
+        line = f"{_LEVEL_ICON.get(level, '•')} **{getattr(msg, 'code', '')}** — {getattr(msg, 'message', msg)}"
+        (st.error if level == "error" else st.warning if level == "warning" else st.info)(line)
+
+
+def _season_choices(raw_df: pd.DataFrame) -> list[int]:
+    """Tet seasons present in the uploaded data (engine-derived, display only)."""
+    if "date" not in raw_df.columns:
+        return []
+    try:
+        years = add_tet_features(raw_df, "date")[COL_TET_YEAR].dropna()
+    except (KeyError, ValueError):
+        return []
+    return sorted({int(year) for year in years})
+
+
+def _sku_volumes(raw_df: pd.DataFrame) -> pd.Series:
+    """Total historical quantity per SKU (display-level rollup, no re-forecast)."""
+    if "sku" not in raw_df.columns or "quantity" not in raw_df.columns:
+        return pd.Series(dtype=float)
+    qty = pd.to_numeric(raw_df["quantity"], errors="coerce")
+    return qty.groupby(raw_df["sku"].astype(str)).sum()
+
+
+def _lookup_volume(volumes: pd.Series, label: str) -> float:
+    """Volume for a per-SKU label (handles 'sku|channel' labels via the sku part)."""
+    vol = volumes.get(label)
+    if vol is None:
+        vol = volumes.get(str(label).split("|")[0])
+    return float(vol) if (vol is not None and vol == vol) else 0.0
+
+
+def summary_metrics(
+    forecast: pd.DataFrame, per_sku: dict, raw_df: pd.DataFrame
+) -> dict[str, object]:
+    """Compute the headline numbers. Pure — no Streamlit, no re-forecast.
+
+    Kept separate from the rendering below because this is where a display bug
+    can actually change what a planner believes: the WMAPE shown is VOLUME
+    WEIGHTED, so a thousand tiny SKUs cannot drown out the flagship.
+    """
+    volumes = _sku_volumes(raw_df)
+    num = den = 0.0
+    for label, v in per_sku.items():
+        wmape = v.get("wmape")
+        if wmape is None or wmape != wmape:  # skip NaN
+            continue
+        weight = _lookup_volume(volumes, label)
+        num += wmape * weight
+        den += weight
+
+    return {
+        "skus": len(per_sku),
+        "volume_weighted_wmape": num / den if den > 0 else float("nan"),
+        "bias_flagged": sum(1 for v in per_sku.values() if v.get("bias_flag")),
+        "intermittent": sum(
+            1
+            for v in per_sku.values()
+            if str(v.get("reason", "")).lower().startswith("intermittent")
+        ),
+        "periods": int(forecast["date"].nunique()) if not forecast.empty else 0,
+    }
+
+
+def _metric_cards(forecast: pd.DataFrame, per_sku: dict, raw_df: pd.DataFrame) -> None:
+    """Render the summary cards."""
+    metrics = summary_metrics(forecast, per_sku, raw_df)
+    wmape = metrics["volume_weighted_wmape"]
+
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("SKUs", metrics["skus"])
+    c2.metric("Volume-weighted WMAPE", f"{wmape:.1%}" if wmape == wmape else "n/a")
+    c3.metric("Bias-flagged SKUs", metrics["bias_flagged"])
+    c4.metric("Intermittent SKUs", metrics["intermittent"])
+    c5.metric("Forecast periods", metrics["periods"])
+
+
+def default_chart_sku(forecast: pd.DataFrame, raw_df: pd.DataFrame) -> list:
+    """(sku list, index of the highest-volume one) — the clearest Tet pattern.
+
+    Defaulting to the alphabetically-first SKU tends to open the demo on a dead
+    product with no visible Tet shape.
+    """
+    skus = sorted(forecast["sku"].unique()) if not forecast.empty else []
+    if not skus:
+        return [skus, 0]
+    volumes = _sku_volumes(raw_df)
+    return [skus, skus.index(max(skus, key=lambda s: _lookup_volume(volumes, s)))]
+
+
+def chart_data(raw_df: pd.DataFrame, freq: str, forecast: pd.DataFrame, sku: str):
+    """History + forecast for one SKU, in Altair long form. Pure.
+
+    This is the part that broke in production once: it aggregates the RAW,
+    still-uncleaned upload, so it meets whatever bad dates the file contained
+    before the pipeline's cleaning has been applied. It is separated from the
+    rendering precisely so it can be tested against dirty input.
+    """
+    history = aggregate_sales(raw_df, freq=freq, group_cols=["sku"])
+    history = (
+        history[history["sku"] == sku][["date", "quantity"]]
+        .dropna(subset=["date"])
+        .rename(columns={"quantity": "history"})
+    )
+    future = forecast[forecast["sku"] == sku][
+        ["date", "baseline_forecast", "adjusted_forecast"]
+    ]
+    merged = pd.merge(history, future, on="date", how="outer").sort_values("date")
+    return merged.melt("date", var_name="series", value_name="value").dropna(
+        subset=["value"]
+    )
+
+
+def _forecast_chart(raw_df: pd.DataFrame, freq: str, forecast: pd.DataFrame) -> None:
+    """History (aggregated) + baseline/adjusted forecast for one SKU.
+
+    Defaults to the highest-volume SKU, and draws history solid vs. forecast
+    dashed so the forecast portion is obvious.
+    """
+    skus, default_idx = default_chart_sku(forecast, raw_df)
+    sku = st.selectbox("SKU to chart", skus, index=default_idx)
+
+    long = chart_data(raw_df, freq, forecast, sku)
+    order = ["history", "baseline_forecast", "adjusted_forecast"]
+    chart = (
+        alt.Chart(long)
+        .mark_line(point=False)
+        .encode(
+            x=alt.X("date:T", title="Period"),
+            y=alt.Y("value:Q", title="Quantity"),
+            color=alt.Color(
+                "series:N", title="",
+                scale=alt.Scale(domain=order, range=["#d62728", "#1f77b4", "#2ca02c"]),
+            ),
+            strokeDash=alt.StrokeDash(
+                "series:N",
+                scale=alt.Scale(domain=order, range=[[1, 0], [6, 4], [6, 4]]),
+                legend=None,
+            ),
+        )
+        .properties(height=340)
+    )
+    st.altair_chart(chart, use_container_width=True)
+    st.caption("Red solid = history; dashed blue/green = baseline/adjusted forecast — watch the Tet build-up and peak.")
+
+
+def display_table(forecast: pd.DataFrame) -> pd.DataFrame:
+    """Format engine output for display. Pure — never mutates the input.
+
+    WMAPE is stored as a fraction and shown as a percent. Scaling the wrong
+    column, or scaling in place, would silently corrupt the numbers a planner
+    then exports.
+    """
+    display = forecast.copy()
+    display["baseline_forecast"] = display["baseline_forecast"].round(1)
+    display["adjusted_forecast"] = display["adjusted_forecast"].round(1)
+    for col in _WMAPE_COLS:
+        display[col] = (display[col] * 100).round(1)
+    return display
+
+
+def _forecast_table(forecast: pd.DataFrame) -> None:
+    """The forecast table with tidy number formatting (engine output unchanged)."""
+    display = display_table(forecast)
+    st.dataframe(
+        display,
+        use_container_width=True,
+        column_config={col: st.column_config.NumberColumn(format="%.1f%%") for col in _WMAPE_COLS},
+    )
+    st.caption("WMAPE columns are percentages.")
+
+
+_COMPARISON_MODELS = [
+    "moving_average", "holt_winters", "linear_regression", "sarimax",
+    "croston", "tsb",
+]
+_PCT_COLUMNS = (COL_DELTA_PCT, COL_TET_DELTA_PCT)
+
+
+def build_scenarios(
+    models: list[str], uplift: float = 0.0, drop_covid: bool = False
+) -> list[Scenario]:
+    """Turn the sidebar choices into Scenario objects. Pure.
+
+    Always leads with the auto-select case so it becomes the comparison
+    BASELINE — every delta is then read as "versus what the tool would do on
+    its own", which is the question a planner is actually asking.
+    """
+    scenarios = [Scenario("Auto-select", "Best model chosen per SKU.")]
+    scenarios.extend(
+        Scenario(name, f"Forecast every SKU with {name}.",
+                 {"candidate_models": [name]})
+        for name in models
+    )
+    if uplift:
+        scenarios.append(Scenario(
+            f"Promo {uplift:+.0%}", "Trade promo on the auto-selected baseline.",
+            {"overrides": [Override(type=PROMO_UPLIFT, value=float(uplift),
+                                    author="planner", reason="scenario comparison")]},
+        ))
+    if drop_covid:
+        scenarios.append(Scenario(
+            "Excl. COVID", "COVID Tet seasons dropped from model training.",
+            {"excluded_years": [2021, 2022]},
+        ))
+    return scenarios
+
+
+def _comparison_section(raw_df: pd.DataFrame, freq: str, run_kwargs: dict) -> None:
+    """Build and run scenarios, then show the side-by-side (engine does the work)."""
+    st.caption(
+        "Run the plan several ways and see what actually changes. Every "
+        "scenario uses the same source data, so any difference comes from the "
+        "scenario itself."
+    )
+    col1, col2 = st.columns(2)
+    models = col1.multiselect(
+        "Compare models", _COMPARISON_MODELS, default=["moving_average", "holt_winters"],
+        help="One scenario per model — what each would have said for every SKU.",
+    )
+    uplift = col2.number_input(
+        "Add a promo-uplift scenario (0 = none)", value=0.0, step=0.05, format="%.2f",
+        help="A trade-promo case layered on the auto-selected baseline.",
+    )
+    drop_covid = st.checkbox(
+        "Add a scenario excluding the COVID Tet seasons (2021, 2022)", value=False
+    )
+
+    scenarios = build_scenarios(models, uplift, drop_covid)
+
+    if not st.button("Run comparison"):
+        return
+
+    progress = st.progress(0.0, text="Starting…")
+    with st.spinner("Running scenarios…"):
+        run = run_scenarios(
+            raw_df, scenarios,
+            progress_callback=lambda i, n, name: progress.progress(
+                i / n, text=f"Scenario {i}/{n}: {name}"
+            ),
+            freq=freq, **run_kwargs,
+        )
+    progress.empty()
+    st.session_state["comparison"] = run
+
+
+def _show_comparison(run) -> None:
+    """Render a finished comparison."""
+    messages = alignment_warnings(run)
+    for msg in messages:
+        if getattr(msg, "level", "info") != "info":
+            _show_warnings([msg])
+    if not run.succeeded:
+        return
+
+    st.markdown("**Scenario summary** — totals and the difference from the baseline.")
+    summary = comparison_summary(run)
+    display = summary.drop(columns=["error"] if not run.failed else [])
+    st.dataframe(
+        display, use_container_width=True,
+        column_config={
+            col: st.column_config.NumberColumn(format="%.1f%%")
+            for col in _PCT_COLUMNS if col in display.columns
+        },
+    )
+    st.caption(
+        f"Tet-window totals are shown separately ({COL_TET}) — a scenario can "
+        "look modest overall and still move the Tet peak sharply."
+    )
+
+    st.markdown("**Side by side** — one column per scenario.")
+    st.dataframe(comparison_wide(run), use_container_width=True)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        st.download_button(
+            "Download comparison (Excel)",
+            Path(export_comparison_excel(run, tmp_path / "comparison.xlsx")).read_bytes(),
+            "comparison.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        st.download_button(
+            "Download comparison (CSV, long)",
+            Path(export_comparison_csv(run, tmp_path / "comparison.csv")).read_bytes(),
+            "comparison.csv", "text/csv",
+        )
+
+
+def _download_buttons(forecast: pd.DataFrame) -> None:
+    """Export via the engine exporters and offer the files for download."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        st.download_button(
+            "Download CSV",
+            Path(export_csv(forecast, tmp_path / "forecast.csv")).read_bytes(),
+            "forecast.csv", "text/csv",
+        )
+        st.download_button(
+            "Download Excel",
+            Path(export_excel(forecast, tmp_path / "forecast.xlsx")).read_bytes(),
+            "forecast.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        pbi = export_powerbi(forecast, tmp_path / "powerbi.csv")
+        st.download_button(
+            "Download Power BI dataset (CSV)",
+            Path(pbi["data"]).read_bytes(), "powerbi.csv", "text/csv",
+        )
+        st.download_button(
+            "Download Power BI schema (.md)",
+            Path(pbi["schema"]).read_bytes(), "powerbi.schema.md", "text/markdown",
+        )
+
+
+def main() -> None:
+    """Render the app. Pure UI: it only calls engine functions."""
+    st.set_page_config(page_title="FMCG Tet Demand Forecast", layout="wide")
+    _inject_css()
+    st.title("FMCG Tet Demand Forecast")
+    st.caption(
+        "Tet-aware demand forecasting for FMCG — upload your sales data and get "
+        "per-SKU forecasts that account for the shifting Lunar New Year."
+    )
+
+    # --- 1. Upload --------------------------------------------------------
+    uploaded = st.file_uploader(
+        "Upload sales CSV (date, sku, channel, region, quantity, value)", type="csv"
+    )
+    if uploaded is None:
+        st.info("Upload a sales CSV to begin.")
+        return
+    raw_df = pd.read_csv(uploaded)
+    with st.expander("Preview uploaded data"):
+        st.dataframe(raw_df.head(), use_container_width=True)
+
+    # --- 2. Configuration -------------------------------------------------
+    st.sidebar.header("Configuration")
+    freq = st.sidebar.selectbox("Aggregation period", ["M", "W"], index=0)
+    data_type = st.sidebar.selectbox(
+        "Data type", [SELL_IN, SELL_OUT], index=0,
+        help="Sell-in peaks earlier than sell-out: distributors stock up before "
+             "consumers buy. This switches the Tet phase windows accordingly.",
+    )
+    tet_weight = st.sidebar.slider("Tet weight (vs non-Tet)", 0.0, 1.0, 0.7, 0.05)
+    horizon = st.sidebar.number_input("Forecast horizon (periods)", 1, 24, 6)
+    excluded_years = st.sidebar.multiselect(
+        "Exclude Tet seasons", _season_choices(raw_df), default=[],
+        help="Abnormal seasons (e.g. COVID Tet 2021/2022) are dropped from "
+             "model training. A season covers its whole run-up, so Dec of the "
+             "previous year goes with it.",
+    )
+    prophet_on = st.sidebar.checkbox("Include Prophet (slow!)", value=False)
+    if prophet_on:
+        st.sidebar.warning("Prophet fits are slow; selection will take longer.")
+
+    st.sidebar.markdown("---")
+    plan_file = st.sidebar.file_uploader(
+        "Promo/price plan (optional CSV)", type="csv",
+        help="Columns: date, promo and/or price (optionally sku to scope it). "
+             "Used only when it covers every forecast period — the engine "
+             "never guesses a future promo.",
+    )
+    future_drivers = pd.read_csv(plan_file) if plan_file is not None else None
+
+    # --- 3. Run (with progress) ------------------------------------------
+    if st.button("Run forecast", type="primary"):
+        progress = st.progress(0.0, text="Starting…")
+
+        def _on_progress(done: int, total: int) -> None:
+            progress.progress(done / total, text=f"Forecasting SKU {done}/{total}")
+
+        with st.spinner("Running forecast…"):
+            result = run_forecast(
+                raw_df,
+                freq=freq,
+                horizon=int(horizon),
+                tet_weight=float(tet_weight),
+                prophet_in_selection=bool(prophet_on),
+                progress_callback=_on_progress,
+                data_type=data_type,
+                excluded_years=excluded_years or None,
+                future_drivers=future_drivers,
+            )
+        progress.empty()
+        st.session_state["result"] = result
+        st.session_state["raw_df"] = raw_df
+        st.session_state["freq"] = freq
+
+    if "result" not in st.session_state:
+        return
+    result = st.session_state["result"]
+
+    # --- 4a. Blocked? Show the blocking errors prominently and STOP. ------
+    if result.get("blocked"):
+        st.error("Forecast blocked — the uploaded data has critical problems.")
+        for err in result.get("errors", []):
+            st.error(f"🔴 **{getattr(err, 'code', '')}** — {getattr(err, 'message', err)}")
+        st.subheader("All messages")
+        _show_warnings(result["warnings"])
+        st.info("Fix the source data per the messages above and re-upload.")
+        return  # do not render an empty/misleading forecast table
+
+    forecast = result["forecast"]
+    per_sku = result["per_sku"]
+
+    # --- 4b. Summary cards -----------------------------------------------
+    st.subheader("Summary")
+    resolved_type = result.get("data_type", SELL_IN)
+    st.caption(
+        f"Forecasting **{resolved_type}** — Tet phase windows for this data "
+        "type are in use. See the warnings panel for how to read the peak."
+    )
+    _metric_cards(forecast, per_sku, st.session_state["raw_df"])
+
+    # --- 4c. Forecast chart ----------------------------------------------
+    st.subheader("Forecast chart")
+    _forecast_chart(st.session_state["raw_df"], st.session_state["freq"], forecast)
+
+    # --- 4d. Warnings ----------------------------------------------------
+    with st.expander("Warnings & data-quality messages"):
+        _show_warnings(result["warnings"])
+
+    # --- 4e. Per-SKU selection + forecast table --------------------------
+    st.subheader("Per-SKU model selection")
+    st.dataframe(pd.DataFrame(per_sku).T, use_container_width=True)
+
+    st.subheader("Forecast (baseline vs adjusted)")
+    _forecast_table(forecast)
+
+    # --- 5. Business overrides -------------------------------------------
+    st.subheader("Business override")
+    col1, col2, col3 = st.columns(3)
+    ov_type = col1.selectbox("Type", [PROMO_UPLIFT, MANUAL_ADD, MANUAL_SET])
+    ov_value = col2.number_input("Value (uplift fraction / delta / target)", value=0.0)
+    ov_sku = col3.text_input("SKU scope (blank = all)")
+    author = st.text_input("Author", value="planner")
+    reason = st.text_input("Reason", value="")
+    if st.button("Apply override"):
+        override = Override(
+            type=ov_type, value=float(ov_value), sku=ov_sku or None,
+            author=author, reason=reason,
+        )
+        adjusted = apply_overrides(forecast, [override], forecast_col="baseline_forecast")
+        st.dataframe(adjusted.frame, use_container_width=True)
+        _show_warnings(adjusted.messages)
+
+    # --- 6. Scenario comparison ------------------------------------------
+    st.subheader("Compare scenarios")
+    _comparison_section(
+        st.session_state["raw_df"],
+        st.session_state["freq"],
+        {
+            "horizon": int(horizon),
+            "tet_weight": float(tet_weight),
+            "data_type": data_type,
+            "excluded_years": excluded_years or None,
+            "future_drivers": future_drivers,
+        },
+    )
+    if "comparison" in st.session_state:
+        _show_comparison(st.session_state["comparison"])
+
+    # --- 7. Export --------------------------------------------------------
+    st.subheader("Export")
+    _download_buttons(forecast)
+
+
+if __name__ == "__main__":
+    main()

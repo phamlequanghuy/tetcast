@@ -1,0 +1,119 @@
+# FMCG Tet Demand Forecast Framework - configuration
+# Config-driven by design: thresholds and data semantics live here, not in code.
+
+# Data semantics: is the loaded data sell-in (sales to distributors) or
+# sell-out (sales to end consumers)? They are forecast differently.
+data_type: sell_in   # sell_in | sell_out
+
+# Tet demand phases, in days relative to mung 1 Tet (negative = before).
+# Boundaries are inclusive; anything outside every window is "normal".
+#
+# WHY TWO PROFILES: sell-in LEADS sell-out. Distributors place their Tet orders
+# months ahead, stop ordering once stocked (well before consumers stop buying),
+# and then stay out of the market for weeks while the channel drains. Scoring
+# sell-in data on consumer-demand windows would put the peak in the wrong place
+# and hide the channel-stocking distortion the whole framework warns about.
+# Tune these against a client's own history — they are channel-specific.
+tet_phase_windows:
+  sell_in:
+    buildup_start: -84    # ~12 weeks out: Tet programs open, first orders land
+    buildup_end: -43      # ~6 weeks out
+    peak_start: -42       # ~6 weeks out: the order-taking peak
+    peak_end: -15         # ~2 weeks out
+    holiday_start: -14    # distributors are stocked; ordering stops early
+    holiday_end: 6
+    collapse_start: 7     # channel saturated, no replenishment
+    collapse_end: 42      # ~6 weeks of post-Tet dead zone
+
+  sell_out:
+    buildup_start: -42    # ~6 weeks out: consumer demand starts rising
+    buildup_end: -15
+    peak_start: -14       # 1-2 weeks before Tet, the buying peak
+    peak_end: -1
+    holiday_start: 0      # mung 1 Tet
+    holiday_end: 6
+    collapse_start: 7     # the post-Tet "dead zone"
+    collapse_end: 21
+
+# Input gate (validator) thresholds.
+validation:
+  min_years_history: 3            # warn if history is shorter than this (low reliability)
+  excluded_years: []             # years the user chooses to exclude from modeling
+  covid_years: [2021, 2022]      # abnormal COVID seasons -> warn if present in the data
+  outlier_zscore_threshold: 3.0  # |z-score| above this flags a suspected outlier
+  new_sku_min_months: 6          # a SKU with less history than this is "new" (low confidence)
+
+# Per-model parameters.
+models:
+  moving_average:
+    window: 3                    # number of most-recent periods averaged
+  linear_regression:
+    use_month_dummies: false     # add calendar-month one-hot (ordinary seasonality)
+    days_to_tet_squared: false   # add a quadratic days_to_tet term (risk of overfit)
+  sarimax:
+    order: [1, 1, 1]             # (p,d,q) for the non-seasonal ARIMA part
+    seasonal_order: [0, 0, 0, 0] # (P,D,Q,s) — NO solar seasonality; Tet enters via exog
+    use_auto_arima: false        # if true and pmdarima is installed, auto-select order
+  prophet:
+    lower_window: -42            # days before Tet for the holiday window (pre-Tet buildup)
+    upper_window: 21             # days after Tet (post-Tet collapse)
+    yearly_seasonality: auto
+    weekly_seasonality: false
+    daily_seasonality: false
+  croston:
+    alpha: 0.1                   # smoothing for demand size & interval (intermittent demand)
+  tsb:
+    alpha_prob: 0.1              # smoothing for demand PROBABILITY (updated every period)
+    alpha_size: 0.1              # smoothing for demand size (updated on sale periods)
+
+# Bias control: detect & correct systematic over/under-forecasting, separately
+# for the Tet period and non-Tet periods.
+bias_correction:
+  enabled: true
+  threshold: 0.10                # |relative bias| above this raises a warning (0.10 = 10%)
+
+# Output export (the OUTPUT GATE — feeds Power BI / Excel / CSV).
+export:
+  default_format: csv          # csv | excel | powerbi
+  include_wide_sheet: false    # add a SKU x period "wide" sheet to the Excel workbook
+
+# Multi-scenario comparison: run the engine several ways and report the
+# differences side by side, so a plan can be chosen rather than just read.
+comparison:
+  value_column: adjusted_forecast  # the number compared (post-override planning number)
+  include_deltas: true             # add per-cell difference-vs-baseline columns
+  # Models offered for a "what would each model say?" comparison. Prophet is
+  # excluded by default: it is slow enough to make a multi-scenario run painful.
+  default_models: [moving_average, holt_winters, linear_regression, sarimax]
+
+# Aggregation: roll raw transactions up to SKU x period before forecasting,
+# and guard against oversized datasets.
+aggregation:
+  default_freq: "M"                       # "W" (weekly) or "M" (monthly)
+  chunk_size: 100000                      # rows per chunk for large-file reading
+  large_dataset_row_threshold: 1000000    # warn above this many raw rows
+  large_selection_product_threshold: 5000 # warn if (#SKU x #candidate models) exceeds this
+
+# Ingestion severity gate: decide BLOCK (stop, file looks broken) vs ROW-DROP
+# (a few stray bad rows -> drop + warn) for error-level data.
+ingestion_gate:
+  negative_quantity_block_ratio: 0.01   # >1% of rows negative -> block the file; <= -> drop those rows
+  non_numeric_block_ratio: 0.01         # >1% non-numeric quantity/value -> block; <= -> drop
+
+# Business overrides: warn (not block) on unusually large manual adjustments.
+adjustment:
+  max_uplift: 2.0                # promo uplift above +200% -> "unusually large" warning
+  min_uplift: -0.8              # uplift below -80% -> warning
+
+# Per-SKU automatic model selection.
+selection:
+  tet_weight: 0.7                       # weight on Tet-period WMAPE vs non-Tet (Tet errors cost most)
+  intermittent_zero_ratio_threshold: 0.3  # zero-period ratio above this => intermittent SKU
+  prophet_in_selection: false           # include Prophet as a candidate (slow -> off by default)
+  apply_bias_correction: false          # learn a bias correction for the winning model
+  backtest_horizon: 3                   # forecast horizon per backtest fold
+  backtest_min_train: 12                # minimum training points before scoring
+  backtest_step: 3                      # origin step between folds
+  intermittent_candidates: [croston, tsb, moving_average]
+  regular_candidates: [holt_winters, linear_regression, sarimax, moving_average]
+

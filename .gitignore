@@ -1,0 +1,42 @@
+# Data (NEVER push the company's real sales data to GitHub)
+data/raw/
+data/processed/
+outputs/
+notebooks/
+
+# Local-only progress & marketing files (NEVER push)
+PROGRESS.md
+PORTFOLIO.md
+TEST_REGISTRY.md
+STRATEGY.md
+
+# Test-quality audit artifacts (mutation testing — local only)
+.mutmut-cache
+mutation_report.txt
+mutation_recheck.txt
+mutation_new_modules.txt
+mutation_fast.sh
+mutation_recheck.sh
+mutation_new_modules.sh
+setup.cfg
+.coverage
+htmlcov/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Secrets
+.env
+*.key

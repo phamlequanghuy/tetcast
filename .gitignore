@@ -19,6 +19,7 @@ mutation_new_modules.txt
 mutation_fast.sh
 mutation_recheck.sh
 mutation_new_modules.sh
+mutation_resume.sh
 setup.cfg
 .coverage
 htmlcov/

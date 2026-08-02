@@ -50,6 +50,69 @@ def test_load_data_type_reads_project_config() -> None:
     assert load_data_type() in (SELL_IN, SELL_OUT)
 
 
+def test_config_file_is_actually_read_not_just_defaulted(tmp_path) -> None:
+    """The config must decide the answer, not merely fail to override it.
+
+    Mutation testing exposed this: EVERY way of breaking config reading —
+    inverting the exists() check, corrupting the open mode, the yaml fallback,
+    the dictionary key — made this function return DEFAULT_DATA_TYPE, and the
+    only test asserted the result was "one of the valid types". Since the
+    shipped config happens to say sell_in, which IS the default, all of those
+    passed. A user setting sell_out could have been silently ignored and
+    nothing would have failed.
+
+    Asking for the NON-default value is what makes the read observable.
+    """
+    path = tmp_path / "config.yaml"
+    path.write_text("data_type: sell_out\n", encoding="utf-8")
+    assert load_data_type(path) == SELL_OUT
+    assert SELL_OUT != DEFAULT_DATA_TYPE, "this test is vacuous if they match"
+
+
+def test_default_config_path_points_at_the_shipped_config() -> None:
+    """A wrong default path degrades silently to the default data type.
+
+    The same blind spot as above, one level up: if `_CONFIG_PATH` were built
+    wrongly the file would simply not be found and the default returned.
+    """
+    from src.ingestion import data_type as module
+
+    assert module._CONFIG_PATH.exists(), f"{module._CONFIG_PATH} does not exist"
+    assert module._CONFIG_PATH.name == "config.yaml"
+    assert module._CONFIG_PATH.parent.name == "config"
+
+
+def test_constants_have_their_documented_literal_values() -> None:
+    """Pin the literals, not just the symbols.
+
+    Tests that compare against the constant itself cannot detect a change to
+    it — both sides move together. The message CODES in particular are a
+    machine-readable contract the UI and any dashboard filter on.
+    """
+    assert SELL_IN == "sell_in"
+    assert SELL_OUT == "sell_out"
+    assert DEFAULT_DATA_TYPE == "sell_in"
+    assert CODE_DATA_TYPE == "DATA_TYPE"
+    assert CODE_CHANNEL_STOCKING == "CHANNEL_STOCKING_DISTORTION"
+    assert CODE_UNKNOWN_DATA_TYPE == "UNKNOWN_DATA_TYPE"
+
+
+def test_the_info_message_names_the_data_type_in_force() -> None:
+    """The label must match the resolved type, not merely exist.
+
+    The ternary choosing "sell-in ..." vs "sell-out ..." could be inverted (or
+    the label dropped entirely) without any test noticing, so a sell-in run
+    could tell the planner it was forecasting sell-out — precisely the
+    mislabelling this module exists to prevent.
+    """
+    sell_in_msg = messages_with_code(data_type_messages(SELL_IN), CODE_DATA_TYPE)[0]
+    assert "sell-in" in sell_in_msg.message
+    assert "sell-out" not in sell_in_msg.message
+
+    sell_out_msg = messages_with_code(data_type_messages(SELL_OUT), CODE_DATA_TYPE)[0]
+    assert "sell-out" in sell_out_msg.message
+
+
 @pytest.mark.parametrize(
     "raw,expected",
     [("sell_in", SELL_IN), ("SELL_OUT", SELL_OUT), ("sell-in", SELL_IN)],

@@ -20,6 +20,9 @@ mutation_fast.sh
 mutation_recheck.sh
 mutation_new_modules.sh
 mutation_resume.sh
+mutation_one.sh
+mutation_inspect.sh
+survivors_*.txt
 setup.cfg
 .coverage
 htmlcov/

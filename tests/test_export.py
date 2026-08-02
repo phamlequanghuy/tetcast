@@ -15,7 +15,15 @@ import pytest
 from src.export.csv_exporter import export_csv
 from src.export.excel_exporter import export_excel
 from src.export.powerbi_exporter import export_powerbi
-from src.export.schema import OUTPUT_SCHEMA_VERSION, prepare_output
+from src.export.schema import (
+    COLUMN_DESCRIPTIONS,
+    COMPARISON_SCHEMA_VERSION,
+    OUTPUT_SCHEMA_VERSION,
+    load_export_config,
+    output_columns,
+    prepare_output,
+    schema_markdown,
+)
 
 
 def _output_df(with_scope: bool = True) -> pd.DataFrame:
@@ -75,6 +83,62 @@ def test_schema_columns_without_scope_exact_literal() -> None:
 
 def test_schema_version_is_pinned() -> None:
     assert OUTPUT_SCHEMA_VERSION == "1.0.0"
+    assert COMPARISON_SCHEMA_VERSION == "1.0.0"
+
+
+def test_every_exported_column_is_documented() -> None:
+    """The Power BI companion file must describe every column it ships.
+
+    Mutation testing found that the KEYS of COLUMN_DESCRIPTIONS could be
+    renamed freely — nothing checked they line up with the columns actually
+    exported. A mismatch does not raise; it silently emits a blank description
+    into the `.schema.md` customers use to map their fields.
+    """
+    df = _output_df()
+    markdown = schema_markdown(df)
+
+    for column in output_columns(df):
+        assert column in COLUMN_DESCRIPTIONS, f"{column} has no description"
+        description = COLUMN_DESCRIPTIONS[column]
+        assert description.strip(), f"{column} has an empty description"
+        assert f"| {column} | {description} |" in markdown
+
+
+# --- Config is READ, not merely defaulted ------------------------------------
+def test_export_config_is_actually_read_from_the_file(tmp_path: Path) -> None:
+    """Every way of breaking config reading returned the defaults instead.
+
+    The shipped config sets `default_format: csv` and `include_wide_sheet:
+    false` — exactly the built-in defaults — so corrupting the open mode, the
+    yaml fallback, the section key, or even inverting `if key in section` was
+    invisible to the tests. Asking for the NON-default values is what makes
+    the read observable. This matters: `include_wide_sheet` decides whether a
+    customer's Excel workbook gets its wide sheet.
+    """
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "export:\n  default_format: excel\n  include_wide_sheet: true\n",
+        encoding="utf-8",
+    )
+    cfg = load_export_config(path)
+    assert cfg["default_format"] == "excel"
+    assert cfg["include_wide_sheet"] is True
+
+
+def test_export_config_falls_back_cleanly_when_the_file_is_missing(
+    tmp_path: Path,
+) -> None:
+    cfg = load_export_config(tmp_path / "absent.yaml")
+    assert cfg == {"default_format": "csv", "include_wide_sheet": False}
+
+
+def test_default_config_path_points_at_the_shipped_config() -> None:
+    """A wrong default path degrades silently to the built-in defaults."""
+    from src.export import schema as module
+
+    assert module._CONFIG_PATH.exists(), f"{module._CONFIG_PATH} does not exist"
+    assert module._CONFIG_PATH.name == "config.yaml"
+    assert module._CONFIG_PATH.parent.name == "config"
 
 
 # --- OUTPUT GATE: validation -------------------------------------------------

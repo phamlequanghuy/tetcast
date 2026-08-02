@@ -77,7 +77,7 @@ def load_selection_config(path: str | Path | None = None) -> dict[str, Any]:
             for key in cfg:
                 if key in section:
                     cfg[key] = section[key]
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
         return dict(_DEFAULT_SELECTION_CONFIG)
     return cfg
 

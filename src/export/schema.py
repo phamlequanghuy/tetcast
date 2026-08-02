@@ -84,7 +84,7 @@ def load_export_config(path: str | Path | None = None) -> dict[str, Any]:
             for key in cfg:
                 if key in section:
                     cfg[key] = section[key]
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
         return dict(_DEFAULT_EXPORT_CONFIG)
     return cfg
 

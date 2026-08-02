@@ -58,7 +58,7 @@ def _load_lr_config() -> dict[str, bool]:
             cfg["days_to_tet_squared"] = bool(
                 lr.get("days_to_tet_squared", cfg["days_to_tet_squared"])
             )
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
         return dict(_DEFAULT_LR_CONFIG)
     return cfg
 

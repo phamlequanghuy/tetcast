@@ -122,7 +122,7 @@ def load_phase_windows(
             if key in section
         }
         return TetPhaseWindows(**fields)
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
         return DEFAULT_PHASE_WINDOWS
 
 

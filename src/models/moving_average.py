@@ -35,7 +35,7 @@ def _config_window(default: int = _DEFAULT_WINDOW) -> int:
             value = data.get("models", {}).get("moving_average", {}).get("window")
             if value is not None:
                 return int(value)
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
         return default
     return default
 

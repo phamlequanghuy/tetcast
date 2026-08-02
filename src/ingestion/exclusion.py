@@ -66,7 +66,7 @@ def load_excluded_years(path: str | Path | None = None) -> list[int]:
             data = yaml.safe_load(handle) or {}
         section = data.get("validation", {}) or {}
         return _coerce_years(section.get("excluded_years", []))
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
         return []
 
 

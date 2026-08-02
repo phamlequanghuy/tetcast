@@ -71,14 +71,19 @@ def load_config(path: str | Path | None = None) -> dict[str, Any]:
     """Load the validation thresholds from config/config.yaml.
 
     Falls back to ``DEFAULT_VALIDATION_CONFIG`` for any missing key (or if the
-    file does not exist), so the validator always has a complete config.
+    file is absent or unreadable), so the validator always has a complete
+    config. A malformed config must not take the input gate down with it: a
+    typo in the customer's YAML should degrade to defaults, not crash the run.
     """
     config_path = Path(path) if path is not None else _DEFAULT_CONFIG_PATH
     file_validation: dict[str, Any] = {}
-    if config_path.exists():
-        with open(config_path, "r", encoding="utf-8") as handle:
-            data = yaml.safe_load(handle) or {}
-        file_validation = data.get("validation", {}) or {}
+    try:
+        if config_path.exists():
+            with open(config_path, "r", encoding="utf-8") as handle:
+                data = yaml.safe_load(handle) or {}
+            file_validation = data.get("validation", {}) or {}
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
+        file_validation = {}
     merged = dict(DEFAULT_VALIDATION_CONFIG)
     merged.update(file_validation)
     return merged

@@ -45,7 +45,7 @@ def _load_alpha() -> float:
             value = (data.get("models", {}) or {}).get("croston", {}).get("alpha")
             if value is not None:
                 return float(value)
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
         return _DEFAULT_ALPHA
     return _DEFAULT_ALPHA
 

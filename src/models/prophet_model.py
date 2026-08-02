@@ -62,7 +62,7 @@ def _load_prophet_config() -> dict[str, Any]:
             for key in cfg:
                 if key in section:
                     cfg[key] = section[key]
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
         return dict(_DEFAULT_PROPHET_CONFIG)
     return cfg
 

@@ -51,7 +51,7 @@ def load_gate_config(path: str | Path | None = None) -> dict[str, float]:
             for key in cfg:
                 if key in section:
                     cfg[key] = float(section[key])
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
         return dict(_DEFAULT_GATE_CONFIG)
     return cfg
 

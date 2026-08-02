@@ -61,7 +61,7 @@ def _load_sarimax_config() -> dict[str, Any]:
                 cfg["seasonal_order"] = tuple(section["seasonal_order"])
             if "use_auto_arima" in section:
                 cfg["use_auto_arima"] = bool(section["use_auto_arima"])
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
         return dict(_DEFAULT_SARIMAX_CONFIG)
     return cfg
 

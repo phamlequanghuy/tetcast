@@ -50,7 +50,7 @@ def load_data_type(path: str | Path | None = None) -> str:
             data = yaml.safe_load(handle) or {}
         value = data.get("data_type", DEFAULT_DATA_TYPE)
         return normalize_data_type(value)[0]
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
         return DEFAULT_DATA_TYPE
 
 

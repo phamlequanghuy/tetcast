@@ -67,7 +67,7 @@ def load_bias_config(path: str | Path | None = None) -> dict[str, Any]:
                 cfg["threshold"] = float(section["threshold"])
             if "enabled" in section:
                 cfg["enabled"] = bool(section["enabled"])
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
         return dict(_DEFAULT_BIAS_CONFIG)
     return cfg
 

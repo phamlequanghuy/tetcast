@@ -12,6 +12,7 @@ lightgbm>=4.0          # Tier 3; optional — models fall back to a mean if abse
 
 # Export
 openpyxl>=3.1          # Excel export
+matplotlib>=3.7        # PDF report rendering (src/export/pdf_exporter.py)
 
 # UI
 streamlit>=1.30        # thin display layer (src/ui/app.py)

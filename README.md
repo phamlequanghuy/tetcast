@@ -205,9 +205,27 @@ customer their planning cycle.
 This is a seam, not a security boundary. Code that runs on someone else's
 machine can be read; the enforceable protection is the contract.
 
+## The PDF report
+```python
+from src.export.pdf_exporter import export_pdf
+
+export_pdf(result, "tet_plan.pdf", raw=raw, freq="W")
+```
+A landscape document: headline KPIs (including the Tet-window share of the
+plan), a history-and-forecast chart per top SKU with the Tet window shaded, a
+per-SKU table ranked by historical volume that flags overrides and bias, the
+data-quality warnings, and a plain-language note on how to read it. Sections and
+titles are configurable under `export.report`.
+
+The content is decided in `src/export/report.py` and drawn in
+`src/export/pdf_exporter.py`, so what the document SAYS is unit-tested without
+rendering anything. A blocked run still produces a report — one that states the
+block and lists the errors, because an empty table would read as "no demand".
+
 ## Not built yet
 Tier 4 models (LSTM, GRU, N-BEATS, TFT) are registered scaffolds that raise
-`NotImplementedError`. Tier 3 (XGBoost, LightGBM, ensemble, hierarchical
+`NotImplementedError`. Everything in CLAUDE.md section 8 now exists: CSV, Excel,
+Power BI and the PDF report. Tier 3 (XGBoost, LightGBM, ensemble, hierarchical
 reconciliation) IS implemented, but is deliberately excluded from the default
 candidate list: measured on the accuracy harness it made the Tet-window forecast
 worse, through selection overfitting. Enable it via config only with your own

@@ -101,6 +101,17 @@ export:
   default_format: csv          # csv | excel | powerbi
   include_wide_sheet: false    # add a SKU x period "wide" sheet to the Excel workbook
 
+  # The PDF report — the export a planner hands to a commercial director,
+  # rather than loads into another tool. Content is decided in
+  # src/export/report.py; src/export/pdf_exporter.py only draws it.
+  report:
+    title: Tet Demand Forecast   # document title
+    company: ""                  # shown under the title; blank = omitted
+    chart_skus: 3                # SKUs given their own history+forecast chart
+    table_skus: 15               # rows in the per-SKU table (biggest sellers first)
+    include_warnings: true       # data-quality and interpretation messages
+    include_method_note: true    # plain-language "how to read this" page
+
 # Multi-scenario comparison: run the engine several ways and report the
 # differences side by side, so a plan can be chosen rather than just read.
 comparison:

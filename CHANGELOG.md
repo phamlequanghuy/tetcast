@@ -44,12 +44,22 @@ schema version are described in `src/__init__.py`.
   when Tier 3 candidates are enabled, which is the configuration it is
   recommended for — though Tier 3 itself remains off by default, and is worse
   than the shipped candidate list on SKUs with a strong trend.
+- PDF report exporter (`src/export/pdf_exporter.py`), the last item in the
+  planned export set: headline KPIs including the Tet-window share, a
+  history-and-forecast chart per top SKU with the Tet window shaded, a per-SKU
+  table ranked by historical volume that flags overrides and bias, the
+  data-quality warnings and a plain-language method note. Configurable under
+  `export.report`. Content is decided in `src/export/report.py` and rendered
+  separately, so what the document says is unit-tested without drawing it. A
+  blocked run still produces a report stating the block.
 - `run_forecast(selection_overrides=...)`, so a guard (or any selection setting)
   can be switched on per run and compared as a scenario rather than taken on
   trust.
 
 ### Changed
 
+- Volume ranking and volume-weighted WMAPE moved out of the Streamlit layer into
+  `src/export/report.py`, where the PDF report and the UI both read them.
 - Config loading consolidated into `src/config_io`; `yaml.safe_load` now appears
   in exactly one place in `src/` instead of fifteen.
 

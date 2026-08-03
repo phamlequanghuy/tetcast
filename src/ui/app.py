@@ -49,6 +49,8 @@ from src.export.comparison_exporter import (
     export_comparison_excel,
 )
 from src.export.csv_exporter import export_csv
+from src.export.pdf_exporter import PdfExportError, export_pdf
+from src.export.report import lookup_volume, sku_volumes, volume_weighted_wmape
 from src.ingestion.data_type import SELL_IN, SELL_OUT
 from src.export.excel_exporter import export_excel
 from src.export.powerbi_exporter import export_powerbi
@@ -159,20 +161,11 @@ def _season_choices(raw_df: pd.DataFrame) -> list[int]:
     return sorted({int(year) for year in years})
 
 
-def _sku_volumes(raw_df: pd.DataFrame) -> pd.Series:
-    """Total historical quantity per SKU (display-level rollup, no re-forecast)."""
-    if "sku" not in raw_df.columns or "quantity" not in raw_df.columns:
-        return pd.Series(dtype=float)
-    qty = pd.to_numeric(raw_df["quantity"], errors="coerce")
-    return qty.groupby(raw_df["sku"].astype(str)).sum()
-
-
-def _lookup_volume(volumes: pd.Series, label: str) -> float:
-    """Volume for a per-SKU label (handles 'sku|channel' labels via the sku part)."""
-    vol = volumes.get(label)
-    if vol is None:
-        vol = volumes.get(str(label).split("|")[0])
-    return float(vol) if (vol is not None and vol == vol) else 0.0
+# Volume ranking and volume-weighted WMAPE live in the engine (export.report),
+# because the PDF report needs exactly the same numbers and a UI copy would
+# drift from it. These stay as names here only so this file reads as one layer.
+_sku_volumes = sku_volumes
+_lookup_volume = lookup_volume
 
 
 def summary_metrics(
@@ -184,19 +177,9 @@ def summary_metrics(
     can actually change what a planner believes: the WMAPE shown is VOLUME
     WEIGHTED, so a thousand tiny SKUs cannot drown out the flagship.
     """
-    volumes = _sku_volumes(raw_df)
-    num = den = 0.0
-    for label, v in per_sku.items():
-        wmape = v.get("wmape")
-        if wmape is None or wmape != wmape:  # skip NaN
-            continue
-        weight = _lookup_volume(volumes, label)
-        num += wmape * weight
-        den += weight
-
     return {
         "skus": len(per_sku),
-        "volume_weighted_wmape": num / den if den > 0 else float("nan"),
+        "volume_weighted_wmape": volume_weighted_wmape(per_sku, _sku_volumes(raw_df)),
         "bias_flagged": sum(1 for v in per_sku.values() if v.get("bias_flag")),
         "intermittent": sum(
             1

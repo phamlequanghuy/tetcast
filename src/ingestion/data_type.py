@@ -23,9 +23,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
-import yaml
 
 from src.ingestion.validator import LEVEL_INFO, LEVEL_WARNING, ValidationMessage
+from src.config_io import read_config
 
 SELL_IN = "sell_in"
 SELL_OUT = "sell_out"
@@ -36,22 +36,12 @@ CODE_DATA_TYPE = "DATA_TYPE"
 CODE_CHANNEL_STOCKING = "CHANNEL_STOCKING_DISTORTION"
 CODE_UNKNOWN_DATA_TYPE = "UNKNOWN_DATA_TYPE"
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 
 
 def load_data_type(path: str | Path | None = None) -> str:
     """Read the top-level ``data_type`` from config, defaulting to sell-in."""
-    config_path = Path(path) if path is not None else _CONFIG_PATH
-    try:
-        if not config_path.exists():
-            return DEFAULT_DATA_TYPE
-        with open(config_path, "r", encoding="utf-8") as handle:
-            data = yaml.safe_load(handle) or {}
-        value = data.get("data_type", DEFAULT_DATA_TYPE)
-        return normalize_data_type(value)[0]
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
-        return DEFAULT_DATA_TYPE
+    value = read_config(path).get("data_type", DEFAULT_DATA_TYPE)
+    return normalize_data_type(value)[0]
 
 
 def normalize_data_type(value: Any) -> tuple[str, bool]:

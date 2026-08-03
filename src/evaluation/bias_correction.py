@@ -29,10 +29,10 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 
 import numpy as np
-import yaml
 
 from src.calendar.features import PHASE_NORMAL
 from src.evaluation.metrics import bias
+from src.config_io import load_section_config
 
 # Region keys.
 REGION_OVERALL: str = "overall"
@@ -43,8 +43,6 @@ REGION_NON_TET: str = "non_tet"
 LEVEL_INFO: str = "info"
 LEVEL_WARNING: str = "warning"
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 _DEFAULT_BIAS_CONFIG = {"enabled": True, "threshold": 0.10}
 
 _REGION_LABEL = {
@@ -56,20 +54,8 @@ _REGION_LABEL = {
 
 def load_bias_config(path: str | Path | None = None) -> dict[str, Any]:
     """Load the bias-correction config (threshold, enabled) with safe defaults."""
-    cfg = dict(_DEFAULT_BIAS_CONFIG)
-    config_path = Path(path) if path is not None else _CONFIG_PATH
-    try:
-        if config_path.exists():
-            with open(config_path, "r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
-            section = data.get("bias_correction", {}) or {}
-            if "threshold" in section:
-                cfg["threshold"] = float(section["threshold"])
-            if "enabled" in section:
-                cfg["enabled"] = bool(section["enabled"])
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
-        return dict(_DEFAULT_BIAS_CONFIG)
-    return cfg
+    return load_section_config("bias_correction", _DEFAULT_BIAS_CONFIG, path)
+
 
 
 @dataclass

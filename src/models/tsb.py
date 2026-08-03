@@ -31,29 +31,16 @@ from pathlib import Path
 from typing import Any, Optional
 
 import numpy as np
-import yaml
 
 from src.models.base import BaseForecaster
+from src.config_io import load_section_config
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 _DEFAULT_TSB_CONFIG = {"alpha_prob": 0.1, "alpha_size": 0.1}
 
 
 def _load_tsb_config() -> dict[str, float]:
     """Read the TSB smoothing constants from config, with safe defaults."""
-    cfg = dict(_DEFAULT_TSB_CONFIG)
-    try:
-        if _CONFIG_PATH.exists():
-            with open(_CONFIG_PATH, "r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
-            section = (data.get("models", {}) or {}).get("tsb", {}) or {}
-            for key in cfg:
-                if key in section:
-                    cfg[key] = float(section[key])
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
-        return dict(_DEFAULT_TSB_CONFIG)
-    return cfg
+    return load_section_config(("models", "tsb"), _DEFAULT_TSB_CONFIG, cast=float)
 
 
 def _tsb_forecast(values: np.ndarray, alpha_prob: float, alpha_size: float) -> float:

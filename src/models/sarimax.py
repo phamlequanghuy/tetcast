@@ -29,15 +29,13 @@ from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
-import yaml
 
 from src.models.base import BaseForecaster
 from src.models.exog import build_tet_exog
+from src.config_io import read_section
 
 _log = logging.getLogger(__name__)
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 _DEFAULT_SARIMAX_CONFIG = {
     "order": (1, 1, 1),
     "seasonal_order": (0, 0, 0, 0),
@@ -49,19 +47,18 @@ _MIN_OBS = 10
 
 def _load_sarimax_config() -> dict[str, Any]:
     """Read SARIMAX options from config, with safe defaults."""
+    # Orders must become TUPLES: statsmodels rejects a list, and YAML gives a
+    # list. That coercion is why this one does not use load_section_config.
     cfg = dict(_DEFAULT_SARIMAX_CONFIG)
+    section = read_section("models", "sarimax")
     try:
-        if _CONFIG_PATH.exists():
-            with open(_CONFIG_PATH, "r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
-            section = (data.get("models", {}) or {}).get("sarimax", {}) or {}
-            if "order" in section:
-                cfg["order"] = tuple(section["order"])
-            if "seasonal_order" in section:
-                cfg["seasonal_order"] = tuple(section["seasonal_order"])
-            if "use_auto_arima" in section:
-                cfg["use_auto_arima"] = bool(section["use_auto_arima"])
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
+        if "order" in section:
+            cfg["order"] = tuple(section["order"])
+        if "seasonal_order" in section:
+            cfg["seasonal_order"] = tuple(section["seasonal_order"])
+        if "use_auto_arima" in section:
+            cfg["use_auto_arima"] = bool(section["use_auto_arima"])
+    except TypeError:
         return dict(_DEFAULT_SARIMAX_CONFIG)
     return cfg
 

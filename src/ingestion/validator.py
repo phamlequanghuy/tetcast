@@ -18,6 +18,7 @@ import pandas as pd
 import yaml
 
 from src.ingestion.loader import REQUIRED_COLUMNS
+from src.config_io import read_section
 
 # --- Severity levels ---------------------------------------------------------
 LEVEL_INFO: str = "info"
@@ -46,8 +47,6 @@ DEFAULT_VALIDATION_CONFIG: dict[str, Any] = {
     "new_sku_min_months": 6,
 }
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_DEFAULT_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 
 
 @dataclass
@@ -75,17 +74,12 @@ def load_config(path: str | Path | None = None) -> dict[str, Any]:
     config. A malformed config must not take the input gate down with it: a
     typo in the customer's YAML should degrade to defaults, not crash the run.
     """
-    config_path = Path(path) if path is not None else _DEFAULT_CONFIG_PATH
-    file_validation: dict[str, Any] = {}
-    try:
-        if config_path.exists():
-            with open(config_path, "r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
-            file_validation = data.get("validation", {}) or {}
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
-        file_validation = {}
     merged = dict(DEFAULT_VALIDATION_CONFIG)
-    merged.update(file_validation)
+    # Unlike the other loaders this keeps EXTRA keys the file provides, not just
+    # the known ones — the validator has always allowed a company to carry its
+    # own thresholds through. Preserved deliberately during the session-33
+    # consolidation rather than silently narrowed.
+    merged.update(read_section("validation", path=path))
     return merged
 
 

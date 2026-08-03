@@ -17,27 +17,20 @@ from pathlib import Path
 from typing import Any, Optional
 
 import numpy as np
-import yaml
 
 from src.models.base import BaseForecaster
+from src.config_io import read_section
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 _DEFAULT_WINDOW = 3
 
 
 def _config_window(default: int = _DEFAULT_WINDOW) -> int:
     """Read the moving-average window from config, falling back to default."""
+    value = read_section("models", "moving_average").get("window")
     try:
-        if _CONFIG_PATH.exists():
-            with open(_CONFIG_PATH, "r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
-            value = data.get("models", {}).get("moving_average", {}).get("window")
-            if value is not None:
-                return int(value)
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
+        return default if value is None else int(value)
+    except (TypeError, ValueError):
         return default
-    return default
 
 
 class MovingAverageForecaster(BaseForecaster):

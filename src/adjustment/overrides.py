@@ -37,7 +37,7 @@ from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
-import yaml
+from src.config_io import load_section_config
 
 # Override type constants.
 PROMO_UPLIFT = "promo_uplift"
@@ -54,8 +54,6 @@ CODE_UNKNOWN_SCOPE = "OVERRIDE_UNKNOWN_SCOPE"
 CODE_DATE_OUT_OF_RANGE = "OVERRIDE_DATE_OUT_OF_RANGE"
 CODE_CLIPPED = "OVERRIDE_CLIPPED"
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 _DEFAULT_ADJUSTMENT_CONFIG = {"max_uplift": 2.0, "min_uplift": -0.8}
 
 _BASELINE_COL = "baseline_forecast"
@@ -65,19 +63,8 @@ _APPLIED_COL = "applied_overrides"
 
 def load_adjustment_config(path: str | Path | None = None) -> dict[str, float]:
     """Load override-warning thresholds from config, with safe defaults."""
-    cfg = dict(_DEFAULT_ADJUSTMENT_CONFIG)
-    config_path = Path(path) if path is not None else _CONFIG_PATH
-    try:
-        if config_path.exists():
-            with open(config_path, "r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
-            section = data.get("adjustment", {}) or {}
-            for key in cfg:
-                if key in section:
-                    cfg[key] = float(section[key])
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
-        return dict(_DEFAULT_ADJUSTMENT_CONFIG)
-    return cfg
+    return load_section_config("adjustment", _DEFAULT_ADJUSTMENT_CONFIG, path, cast=float)
+
 
 
 @dataclass

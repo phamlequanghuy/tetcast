@@ -72,14 +72,17 @@ def test_config_file_is_actually_read_not_just_defaulted(tmp_path) -> None:
 def test_default_config_path_points_at_the_shipped_config() -> None:
     """A wrong default path degrades silently to the default data type.
 
-    The same blind spot as above, one level up: if `_CONFIG_PATH` were built
-    wrongly the file would simply not be found and the default returned.
+    The same blind spot as above, one level up: if the default path were built
+    wrongly the file would simply not be found and the default returned. Since
+    session 33 that path lives in ``src.config_io`` — one place for all
+    loaders — so this asserts it there rather than on a per-module constant
+    that no longer exists.
     """
-    from src.ingestion import data_type as module
+    from src.config_io import CONFIG_PATH
 
-    assert module._CONFIG_PATH.exists(), f"{module._CONFIG_PATH} does not exist"
-    assert module._CONFIG_PATH.name == "config.yaml"
-    assert module._CONFIG_PATH.parent.name == "config"
+    assert CONFIG_PATH.exists(), f"{CONFIG_PATH} does not exist"
+    assert CONFIG_PATH.name == "config.yaml"
+    assert CONFIG_PATH.parent.name == "config"
 
 
 def test_constants_have_their_documented_literal_values() -> None:

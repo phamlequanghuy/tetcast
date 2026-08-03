@@ -17,9 +17,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pandas as pd
-import yaml
 
 from src.calendar.tet_lookup import get_supported_year_range, get_tet_date
+from src.config_io import merge_defaults, read_config, read_section
 
 # --- Phase thresholds (in days_to_tet units; negative = before Tet) ----------
 # Domain model from CLAUDE.md, describing CONSUMER demand (sell-out).
@@ -46,8 +46,6 @@ COL_DAYS_TO_TET: str = "days_to_tet"
 COL_TET_PHASE: str = "tet_phase"
 COL_TET_YEAR: str = "tet_year"
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 
 
 @dataclass(frozen=True)
@@ -107,23 +105,19 @@ def load_phase_windows(
         A ``TetPhaseWindows``; ``DEFAULT_PHASE_WINDOWS`` if config is
         unreadable or has no profile for the data type.
     """
-    config_path = Path(path) if path is not None else _CONFIG_PATH
-    try:
-        if not config_path.exists():
-            return DEFAULT_PHASE_WINDOWS
-        with open(config_path, "r", encoding="utf-8") as handle:
-            data = yaml.safe_load(handle) or {}
-        if data_type is None:
-            data_type = data.get("data_type")
-        section = (data.get("tet_phase_windows", {}) or {}).get(data_type, {}) or {}
-        fields = {
-            key: int(section[key])
+    data = read_config(path)
+    if data_type is None:
+        data_type = data.get("data_type")
+    section = read_section("tet_phase_windows", str(data_type), data=data)
+    fields = merge_defaults(
+        {
+            key: getattr(DEFAULT_PHASE_WINDOWS, key)
             for key in DEFAULT_PHASE_WINDOWS.__dataclass_fields__
-            if key in section
-        }
-        return TetPhaseWindows(**fields)
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
-        return DEFAULT_PHASE_WINDOWS
+        },
+        section,
+        cast=int,
+    )
+    return TetPhaseWindows(**fields)
 
 
 def _resolve_windows(windows: Optional[Any]) -> TetPhaseWindows:

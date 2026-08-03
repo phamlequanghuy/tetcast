@@ -35,7 +35,6 @@ from typing import Any, Callable, Optional, Sequence
 
 import numpy as np
 import pandas as pd
-import yaml
 
 from src.calendar.features import (
     add_tet_features,
@@ -46,11 +45,10 @@ from src.evaluation.backtest import rolling_origin_backtest
 from src.evaluation.bias_correction import learn_bias_correction
 from src.models.moving_average import MovingAverageForecaster
 from src.models.registry import get_model
+from src.config_io import load_section_config
 
 _log = logging.getLogger(__name__)
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 _DEFAULT_SELECTION_CONFIG: dict[str, Any] = {
     "tet_weight": 0.7,
     "intermittent_zero_ratio_threshold": 0.3,
@@ -67,19 +65,8 @@ _FALLBACK_MODEL = "moving_average"
 
 def load_selection_config(path: str | Path | None = None) -> dict[str, Any]:
     """Load selection config with safe defaults for any missing key."""
-    cfg = dict(_DEFAULT_SELECTION_CONFIG)
-    config_path = Path(path) if path is not None else _CONFIG_PATH
-    try:
-        if config_path.exists():
-            with open(config_path, "r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
-            section = data.get("selection", {}) or {}
-            for key in cfg:
-                if key in section:
-                    cfg[key] = section[key]
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
-        return dict(_DEFAULT_SELECTION_CONFIG)
-    return cfg
+    return load_section_config("selection", _DEFAULT_SELECTION_CONFIG, path)
+
 
 
 def default_candidates(series: Any, config: Optional[dict[str, Any]] = None) -> list[str]:

@@ -133,12 +133,16 @@ def test_export_config_falls_back_cleanly_when_the_file_is_missing(
 
 
 def test_default_config_path_points_at_the_shipped_config() -> None:
-    """A wrong default path degrades silently to the built-in defaults."""
-    from src.export import schema as module
+    """A wrong default path degrades silently to the built-in defaults.
 
-    assert module._CONFIG_PATH.exists(), f"{module._CONFIG_PATH} does not exist"
-    assert module._CONFIG_PATH.name == "config.yaml"
-    assert module._CONFIG_PATH.parent.name == "config"
+    Since session 33 the path is owned by ``src.config_io`` for every loader,
+    so it is asserted once, there.
+    """
+    from src.config_io import CONFIG_PATH
+
+    assert CONFIG_PATH.exists(), f"{CONFIG_PATH} does not exist"
+    assert CONFIG_PATH.name == "config.yaml"
+    assert CONFIG_PATH.parent.name == "config"
 
 
 # --- OUTPUT GATE: validation -------------------------------------------------

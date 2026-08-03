@@ -34,33 +34,19 @@ from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
-import yaml
 
 from src.models.base import BaseForecaster
 from src.models.exog import build_tet_frame, tet_phase_onehot
+from src.config_io import load_section_config
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 _DEFAULT_LR_CONFIG = {"use_month_dummies": False, "days_to_tet_squared": False}
 
 
 def _load_lr_config() -> dict[str, bool]:
     """Read linear-regression options from config, with safe defaults."""
-    cfg = dict(_DEFAULT_LR_CONFIG)
-    try:
-        if _CONFIG_PATH.exists():
-            with open(_CONFIG_PATH, "r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
-            lr = (data.get("models", {}) or {}).get("linear_regression", {}) or {}
-            cfg["use_month_dummies"] = bool(
-                lr.get("use_month_dummies", cfg["use_month_dummies"])
-            )
-            cfg["days_to_tet_squared"] = bool(
-                lr.get("days_to_tet_squared", cfg["days_to_tet_squared"])
-            )
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
-        return dict(_DEFAULT_LR_CONFIG)
-    return cfg
+    return load_section_config(
+        ("models", "linear_regression"), _DEFAULT_LR_CONFIG, cast=bool
+    )
 
 
 class LinearRegressionForecaster(BaseForecaster):

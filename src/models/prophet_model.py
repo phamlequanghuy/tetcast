@@ -28,10 +28,10 @@ from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
-import yaml
 
 from src.calendar.tet_lookup import get_supported_year_range, get_tet_date
 from src.models.base import BaseForecaster
+from src.config_io import load_section_config
 
 _log = logging.getLogger(__name__)
 # Prophet / cmdstanpy are very chatty on stderr; quiet them (these are logging
@@ -39,8 +39,6 @@ _log = logging.getLogger(__name__)
 for _noisy in ("prophet", "cmdstanpy"):
     logging.getLogger(_noisy).setLevel(logging.CRITICAL)
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 _DEFAULT_PROPHET_CONFIG: dict[str, Any] = {
     "lower_window": -42,
     "upper_window": 21,
@@ -53,18 +51,7 @@ _MIN_OBS = 6
 
 def _load_prophet_config() -> dict[str, Any]:
     """Read Prophet options from config, with safe defaults."""
-    cfg = dict(_DEFAULT_PROPHET_CONFIG)
-    try:
-        if _CONFIG_PATH.exists():
-            with open(_CONFIG_PATH, "r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
-            section = (data.get("models", {}) or {}).get("prophet", {}) or {}
-            for key in cfg:
-                if key in section:
-                    cfg[key] = section[key]
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
-        return dict(_DEFAULT_PROPHET_CONFIG)
-    return cfg
+    return load_section_config(("models", "prophet"), _DEFAULT_PROPHET_CONFIG)
 
 
 def _build_tet_holidays(lower_window: int, upper_window: int) -> pd.DataFrame:

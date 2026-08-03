@@ -29,12 +29,10 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pandas as pd
-import yaml
 
 from src.ingestion.validator import LEVEL_INFO, LEVEL_WARNING, ValidationMessage
+from src.config_io import load_section_config
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 _DEFAULT_AGGREGATION_CONFIG: dict[str, Any] = {
     "default_freq": "M",
     "chunk_size": 100000,
@@ -50,19 +48,8 @@ CODE_SLOW_SELECTION = "SLOW_SELECTION"
 
 def load_aggregation_config(path: str | Path | None = None) -> dict[str, Any]:
     """Load aggregation config with safe defaults."""
-    cfg = dict(_DEFAULT_AGGREGATION_CONFIG)
-    config_path = Path(path) if path is not None else _CONFIG_PATH
-    try:
-        if config_path.exists():
-            with open(config_path, "r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
-            section = data.get("aggregation", {}) or {}
-            for key in cfg:
-                if key in section:
-                    cfg[key] = section[key]
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
-        return dict(_DEFAULT_AGGREGATION_CONFIG)
-    return cfg
+    return load_section_config("aggregation", _DEFAULT_AGGREGATION_CONFIG, path)
+
 
 
 def _normalize_freq(freq: str) -> str:

@@ -22,17 +22,15 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pandas as pd
-import yaml
 
 from src.ingestion.validator import LEVEL_ERROR, LEVEL_WARNING, ValidationMessage
+from src.config_io import load_section_config
 
 CODE_NEGATIVE_QUANTITY_BLOCK = "NEGATIVE_QUANTITY_BLOCK"
 CODE_NEGATIVE_QUANTITY_REMOVED = "NEGATIVE_QUANTITY_REMOVED"
 CODE_NON_NUMERIC_BLOCK = "NON_NUMERIC_BLOCK"
 CODE_NON_NUMERIC_REMOVED = "NON_NUMERIC_REMOVED"
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 _DEFAULT_GATE_CONFIG = {
     "negative_quantity_block_ratio": 0.01,
     "non_numeric_block_ratio": 0.01,
@@ -41,19 +39,8 @@ _DEFAULT_GATE_CONFIG = {
 
 def load_gate_config(path: str | Path | None = None) -> dict[str, float]:
     """Load the ingestion-gate block ratios, with safe defaults."""
-    cfg = dict(_DEFAULT_GATE_CONFIG)
-    config_path = Path(path) if path is not None else _CONFIG_PATH
-    try:
-        if config_path.exists():
-            with open(config_path, "r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
-            section = data.get("ingestion_gate", {}) or {}
-            for key in cfg:
-                if key in section:
-                    cfg[key] = float(section[key])
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
-        return dict(_DEFAULT_GATE_CONFIG)
-    return cfg
+    return load_section_config("ingestion_gate", _DEFAULT_GATE_CONFIG, path, cast=float)
+
 
 
 @dataclass

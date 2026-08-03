@@ -30,13 +30,12 @@ import yaml
 
 from src.calendar.features import COL_TET_YEAR, add_tet_features
 from src.ingestion.validator import LEVEL_INFO, LEVEL_WARNING, ValidationMessage
+from src.config_io import read_section
 
 CODE_YEARS_EXCLUDED = "YEARS_EXCLUDED"
 CODE_EXCLUSION_LEFT_NO_DATA = "EXCLUSION_LEFT_NO_DATA"
 CODE_EXCLUDED_YEAR_ABSENT = "EXCLUDED_YEAR_ABSENT"
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 
 
 @dataclass
@@ -58,16 +57,9 @@ class ExclusionResult:
 
 def load_excluded_years(path: str | Path | None = None) -> list[int]:
     """Read ``validation.excluded_years`` from config, with a safe default."""
-    config_path = Path(path) if path is not None else _CONFIG_PATH
-    try:
-        if not config_path.exists():
-            return []
-        with open(config_path, "r", encoding="utf-8") as handle:
-            data = yaml.safe_load(handle) or {}
-        section = data.get("validation", {}) or {}
-        return _coerce_years(section.get("excluded_years", []))
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
-        return []
+    return _coerce_years(
+        read_section("validation", path=path).get("excluded_years", [])
+    )
 
 
 def _coerce_years(years: Any) -> list[int]:

@@ -27,27 +27,20 @@ from pathlib import Path
 from typing import Any, Optional
 
 import numpy as np
-import yaml
 
 from src.models.base import BaseForecaster
+from src.config_io import read_section
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 _DEFAULT_ALPHA = 0.1
 
 
 def _load_alpha() -> float:
     """Read the Croston smoothing constant from config, with a safe default."""
+    value = read_section("models", "croston").get("alpha")
     try:
-        if _CONFIG_PATH.exists():
-            with open(_CONFIG_PATH, "r", encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
-            value = (data.get("models", {}) or {}).get("croston", {}).get("alpha")
-            if value is not None:
-                return float(value)
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
+        return _DEFAULT_ALPHA if value is None else float(value)
+    except (TypeError, ValueError):
         return _DEFAULT_ALPHA
-    return _DEFAULT_ALPHA
 
 
 def _croston_forecast(values: np.ndarray, alpha: float) -> float:

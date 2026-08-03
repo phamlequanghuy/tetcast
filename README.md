@@ -15,6 +15,14 @@ SaaS without touching the core.
   external regressor / custom holiday — never as fixed solar-calendar seasonality
   (which breaks because Tet moves every year). Captures pre-Tet buildup, the
   peak, and the post-Tet collapse.
+
+  **Use WEEKLY aggregation to get the benefit.** Measured on a synthetic market
+  (`tests/accuracy/`), Tet-aware modelling cuts Tet-window WMAPE by ~26% against
+  a fixed 52-week seasonal model. At MONTHLY aggregation it does not help: every
+  Tet from 2017-2025 falls between 22 Jan and 16 Feb, so "the Tet month" is
+  always January or February and an ordinary 12-month seasonal model already
+  captures most of the effect. Monthly mode's value is elsewhere — data-quality
+  gates, per-SKU model selection, overrides and scenario comparison.
 - **Aggregation doesn't blur the Tet signal**: monthly and weekly periods carry
   the *share* of their days in each Tet phase, not a single label taken from
   the first day. A January that is half buildup and half peak reaches the model

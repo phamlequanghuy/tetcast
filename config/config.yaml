@@ -163,3 +163,38 @@ selection:
   intermittent_candidates: [croston, tsb, moving_average]
   regular_candidates: [holt_winters, linear_regression, sarimax, moving_average]
 
+  # Guards against SELECTION overfitting — the backtest preferring a model that
+  # then forecasts worse (measured in session 34: a boosted tree scored better
+  # on the folds and moved Tet-window WMAPE from 27.5% to 34.0%, because every
+  # fold's test points sit inside the range it trained on and the real future
+  # does not). See src/selection/guards.py.
+  #
+  # MEASURED on four independently generated synthetic markets (weekly, 3
+  # rolling origins). Tet-window WMAPE %, overall in brackets:
+  #
+  #   market   no guard          holdout(1)        no guard +T3     holdout(1) +T3
+  #   default  27.5 (16.1)       26.1 (13.9)       34.0 (20.8)      23.2 (13.2)
+  #   seed 7   26.8 (16.0)       26.9 (14.8)       27.4 (17.0)      20.5 (12.5)
+  #   seed 42  25.6 (15.2)       24.3 (13.3)       24.0 (14.7)      19.2 (11.3)
+  #   seed2026 26.6 (16.1)       27.4 (14.9)       27.4 (16.1)      18.6 (11.5)
+  #
+  # ALL OFF is what that table supports. The holdout veto RESCUES a Tier 3
+  # candidate list in 4 of 4 markets (the failure it was built for), but on the
+  # SHIPPED Tier 1+2 list it is only a wash on the Tet window (2 better, 2
+  # worse, mean -0.4pp) — not enough to change what every customer gets, and it
+  # can override tet_weight for an extreme Tet specialist (see the KNOWN
+  # LIMITATION in src/selection/guards.py).
+  #
+  # TURN holdout_folds ON (1) IF YOU ENABLE TIER 3 CANDIDATES. The other two
+  # guards were measured and rejected outright: the stability penalty never
+  # fixed the Tier 3 case, and one_se_simplicity made the shipped case clearly
+  # WORSE (27.5% -> 32.7%).
+  #
+  # Re-measure any change here with:
+  #   python -m tests.accuracy.run_selection_guard [--seed N]
+  guards:
+    holdout_folds: 0                    # hold the last k folds out as a veto
+    holdout_tolerance: 0.10             # relative band around the best holdout score
+    stability_penalty: 0.0              # lambda on the across-fold score std
+    one_se_simplicity: false            # one-standard-error rule -> simplest model
+

@@ -268,6 +268,21 @@ def test_boosting_models_are_not_default_selection_candidates() -> None:
     them on is a deliberate act for a client whose data justifies it, not a
     free upgrade. If someone adds them to the default lists, this test should
     fail and send them to re-measure first.
+
+    UPDATE (session 38) — THE NUMBERS ABOVE ARE NO LONGER THE WHOLE STORY.
+    The holdout guard now shipping (`selection.guards.holdout_folds: 1`,
+    src/selection/guards.py) targets exactly the mechanism described above, and
+    with it enabled a Tier 3 candidate list beat the shipped Tier 1+2 list on
+    all FOUR synthetic markets measured — Tet-window WMAPE 18.6-23.2% against
+    24.3-27.4%. That is a strong signal that this pin is now costing accuracy.
+
+    It is deliberately NOT acted on yet. The evidence comes from one synthetic
+    generator with five SKUs, measured with a guard invented in the same
+    session — the same "it wins on my data" reasoning the guard exists to
+    distrust. Promoting Tier 3 needs a broader sweep (more SKU shapes, longer
+    and shorter histories) or a client's real series, plus a decision about the
+    runtime cost (selection took roughly twice as long with trees in the list).
+    Re-measure with: python -m tests.accuracy.run_selection_guard
     """
     from src.selection.selector import load_selection_config
 

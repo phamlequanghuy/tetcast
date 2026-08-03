@@ -43,8 +43,15 @@ from src.calendar.features import (
 )
 from src.evaluation.backtest import rolling_origin_backtest
 from src.evaluation.bias_correction import learn_bias_correction
+from src.evaluation.metrics import evaluate as evaluate_metrics
 from src.models.moving_average import MovingAverageForecaster
 from src.models.registry import get_model
+from src.selection.guards import (
+    DEFAULT_GUARD_CONFIG,
+    choose as choose_guarded,
+    evaluate_candidates,
+    split_folds,
+)
 from src.config_io import load_section_config
 
 _log = logging.getLogger(__name__)
@@ -61,6 +68,11 @@ _DEFAULT_SELECTION_CONFIG: dict[str, Any] = {
     "regular_candidates": ["holt_winters", "linear_regression", "sarimax", "moving_average"],
     # Per-frequency overrides for the backtest shape (see config.yaml).
     "weekly": {},
+    # Anti-selection-overfitting guards (src/selection/guards.py). All OFF, and
+    # that is the measurement's verdict rather than caution — see the table in
+    # config.yaml. Turn the holdout veto on if Tier 3 candidates are enabled;
+    # that is where it was measured to pay.
+    "guards": dict(DEFAULT_GUARD_CONFIG),
 }
 
 # Backtest keys that a frequency block may override.
@@ -172,6 +184,82 @@ def _score_from_metrics(metrics: dict[str, Any], tet_weight: float) -> tuple[flo
     return score, parts
 
 
+def _fold_scores(
+    backtest_result: dict[str, Any],
+    tet_weight: float,
+    dates: Optional[Sequence[Any]],
+) -> tuple[list[float], list[bool]]:
+    """The blended score for EACH fold, and whether that fold contained Tet.
+
+    The aggregate score pools every fold, which hides the pattern the guards
+    look for: a model that is excellent early and falls apart on the folds
+    nearest the forecast origin averages out to "good".
+
+    The Tet flag travels with the score because the guards must not hold out
+    the only Tet-bearing fold — a Tet-weighted score computed on folds with no
+    Tet in them is just overall WMAPE wearing the name.
+    """
+    date_array = np.asarray(list(dates), dtype=object) if dates is not None else None
+    scores: list[float] = []
+    has_tet: list[bool] = []
+    for fold in backtest_result["folds"]:
+        fold_dates = (
+            list(date_array[fold["test_index"]]) if date_array is not None else None
+        )
+        try:
+            metrics = evaluate_metrics(
+                np.asarray(fold["actual"], dtype=float),
+                np.asarray(fold["forecast"], dtype=float),
+                dates=fold_dates,
+            )
+        except Exception as exc:  # noqa: BLE001 - a fold we cannot score is skipped
+            _log.debug("Could not score a fold: %r", exc)
+            continue
+        score, _ = _score_from_metrics(metrics, tet_weight)
+        scores.append(score)
+        has_tet.append(metrics.get("tet", {}).get("wmape") is not None)
+    return scores, has_tet
+
+
+def _pooled_fold_parts(
+    backtest_result: dict[str, Any],
+    fold_indices: Sequence[int],
+    tet_weight: float,
+    dates: Optional[Sequence[Any]],
+) -> Optional[dict[str, Any]]:
+    """The score breakdown over a SUBSET of folds, pooled as one sample.
+
+    Returns the ``_score_from_metrics`` parts (blended score plus the Tet and
+    non-Tet components), because the holdout veto compares like with like and
+    needs the components, not just the blend.
+
+    Pooling rather than averaging the folds' individual scores, because the
+    blend must be applied ONCE over all the retained points. Averaging first
+    would let the Tet/non-Tet balance be set by how many folds contain Tet
+    instead of by ``tet_weight``.
+    """
+    folds = backtest_result["folds"]
+    chosen = [folds[i] for i in fold_indices if 0 <= i < len(folds)]
+    if not chosen:
+        return None
+
+    actual = np.concatenate([np.asarray(f["actual"], dtype=float) for f in chosen])
+    forecast = np.concatenate([np.asarray(f["forecast"], dtype=float) for f in chosen])
+    pooled_dates = None
+    if dates is not None:
+        date_array = np.asarray(list(dates), dtype=object)
+        pooled_dates = list(
+            np.concatenate([date_array[f["test_index"]] for f in chosen])
+        )
+    try:
+        metrics = evaluate_metrics(actual, forecast, dates=pooled_dates)
+    except Exception as exc:  # noqa: BLE001 - an unscoreable subset has no opinion
+        _log.debug("Could not pool a fold subset: %r", exc)
+        return None
+    _, parts = _score_from_metrics(metrics, tet_weight)
+    return parts
+
+
 def _test_tet_features(
     backtest_result: dict[str, Any],
     dates: Optional[Sequence[Any]],
@@ -275,6 +363,8 @@ def select_best_model(
     scores: dict[str, Optional[float]] = {}
     details: dict[str, dict] = {}
     backtests: dict[str, dict] = {}
+    fold_scores: dict[str, list[float]] = {}
+    fold_has_tet: dict[str, list[bool]] = {}
     for name, factory in candidates.items():
         try:
             model = factory()
@@ -285,6 +375,9 @@ def select_best_model(
             scores[name] = score
             details[name] = parts
             backtests[name] = result
+            fold_scores[name], fold_has_tet[name] = _fold_scores(
+                result, tet_weight, dates
+            )
         except Exception as exc:  # noqa: BLE001 - one bad model must not break selection
             _log.warning("Model %r failed during selection: %r", name, exc)
             scores[name] = None
@@ -296,7 +389,35 @@ def select_best_model(
             "all candidate models failed", scores=scores, details=details,
         )
 
-    best = min(finite, key=lambda k: finite[k])
+    # Anti-overfitting guards (src/selection/guards.py). With every guard off
+    # `choose` returns the plain argmin over the pooled scores — exactly the
+    # decision the selector has always made, which is what makes the guards
+    # measurable against a true baseline.
+    guard_cfg = {**DEFAULT_GUARD_CONFIG, **(cfg.get("guards") or {})}
+    measurements: dict[str, dict[str, Any]] = {}
+    for name, overall in finite.items():
+        folds = fold_scores.get(name) or []
+        scoring_idx, holdout_idx = split_folds(
+            len(folds), guard_cfg["holdout_folds"], fold_has_tet.get(name)
+        )
+        measured: dict[str, Any] = {"overall": overall, "fold_scores": folds}
+        if holdout_idx and name in backtests:
+            scoring_parts = _pooled_fold_parts(
+                backtests[name], scoring_idx, tet_weight, dates
+            )
+            holdout_parts = _pooled_fold_parts(
+                backtests[name], holdout_idx, tet_weight, dates
+            )
+            measured.update(
+                fold_scores=[folds[i] for i in scoring_idx],
+                scoring=(scoring_parts or {}).get("score"),
+                holdout=(holdout_parts or {}).get("score"),
+            )
+        measurements[name] = measured
+
+    evidence = evaluate_candidates(measurements, guard_cfg)
+    guarded, guard_note = choose_guarded(evidence, guard_cfg)
+    best = guarded if guarded is not None else min(finite, key=lambda k: finite[k])
 
     correction = None
     if cfg["apply_bias_correction"] and best in backtests:
@@ -312,12 +433,15 @@ def select_best_model(
         f"best Tet-weighted WMAPE {finite[best]:.4f} among "
         f"{sorted(finite)} (Tet weight {tet_weight})."
     )
+    if guard_note:
+        reason += f" Guard: {guard_note}."
 
     return {
         "best_model": best,
         "scores": scores,
         "details": details,
         "reason": reason,
+        "guard_note": guard_note,
         "candidates": candidate_names,
         "is_intermittent": is_intermittent,
         "zero_ratio": zero_ratio,

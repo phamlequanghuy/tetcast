@@ -65,8 +65,9 @@ def test_tet_aware_beats_fixed_seasonality_on_weekly_tet_windows(weekly_summary)
         f"({blind:.1%}) on weekly Tet windows — the core positioning claim has "
         "regressed and the README/PORTFOLIO wording must be revisited"
     )
-    # Measured ~29% relative reduction; hold a conservative floor so ordinary
-    # model changes do not trip this, but a real erosion does.
+    # Measured ~29% relative reduction (27.5% vs 39.1%). The optional session-38
+    # holdout guard reaches 26.1% but ships off. The floor stays conservative so
+    # ordinary model changes do not trip this, but a real erosion does.
     assert aware < blind * 0.9
 
 

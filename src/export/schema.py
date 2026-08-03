@@ -20,6 +20,7 @@ from typing import Any, Optional
 
 import pandas as pd
 from src.config_io import load_section_config
+from src.licensing import FEATURE_EXPORT, enforce
 
 OUTPUT_SCHEMA_VERSION = "1.0.0"
 
@@ -89,6 +90,13 @@ def output_columns(df: pd.DataFrame) -> list[str]:
 def prepare_output(df: pd.DataFrame) -> pd.DataFrame:
     """Validate (OUTPUT GATE) and return a schema-ordered COPY of ``df``.
 
+    Every exporter — CSV, Excel, Power BI, and the comparison exporters via
+    ``prepare_comparison_output`` — passes through here, so this is also where
+    the commercial build gates export. It CHECKS without consuming: the run was
+    already paid for when the forecast was produced, and charging again to write
+    the same numbers to a second file format would be indefensible. An EXPIRED
+    licence still stops here, which is the case that matters.
+
     Args:
         df: A pipeline result containing at least the required columns.
 
@@ -99,7 +107,10 @@ def prepare_output(df: pd.DataFrame) -> pd.DataFrame:
     Raises:
         KeyError: If a required column is missing.
         TypeError: If a numeric column is not numeric.
+        LicenseError: If a commercial build refuses export.
     """
+    enforce(FEATURE_EXPORT, consume=False)
+
     missing = [col for col in REQUIRED_COLUMNS if col not in df.columns]
     if missing:
         raise KeyError(

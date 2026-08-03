@@ -52,6 +52,7 @@ from src.export.csv_exporter import export_csv
 from src.ingestion.data_type import SELL_IN, SELL_OUT
 from src.export.excel_exporter import export_excel
 from src.export.powerbi_exporter import export_powerbi
+from src.licensing import LicenseError, LicenseStatus, licence_status
 from src.pipeline import run_forecast
 
 _LEVEL_ICON = {"error": "🔴", "warning": "🟠", "info": "🔵"}
@@ -87,6 +88,64 @@ def _show_warnings(messages: list) -> None:
         level = getattr(msg, "level", "info")
         line = f"{_LEVEL_ICON.get(level, '•')} **{getattr(msg, 'code', '')}** — {getattr(msg, 'message', msg)}"
         (st.error if level == "error" else st.warning if level == "warning" else st.info)(line)
+
+
+def licence_banner(status: LicenseStatus) -> tuple[str, str] | None:
+    """(level, text) for the licence panel, or None when there is nothing to say.
+
+    Pure — no Streamlit — because this decides what a customer is told about
+    their own licence, and "you have 0 runs left" appearing a run early (or
+    late) is a support call.
+
+    Returns None for an unrestricted build: the open build and the owner's own
+    use should show no licensing furniture at all, per the seam's first design
+    rule. A build with a licence gets a panel even while everything is fine, so
+    the terms are visible before they bite rather than at the moment they do.
+    """
+    if status.licensee is None and not status.is_limited:
+        return None
+
+    parts = []
+    if status.licensee:
+        parts.append(f"**{status.licensee}**")
+    if status.runs_remaining is not None:
+        run_word = "run" if status.runs_remaining == 1 else "runs"
+        parts.append(f"{status.runs_remaining} {run_word} remaining")
+    if status.expires_on is not None:
+        parts.append(f"valid until {status.expires_on.isoformat()}")
+
+    if not status.allowed:
+        # The refusal already explains what to DO; do not paraphrase it.
+        return ("error", f"🔒 {status.reason}")
+    # One run left is the point at which a planner needs to know BEFORE clicking.
+    running_out = status.runs_remaining is not None and status.runs_remaining <= 1
+    return ("warning" if running_out else "info", "Licence: " + " — ".join(parts))
+
+
+def _licence_panel() -> None:
+    """Render the licence state in the sidebar.
+
+    Uses ``licence_status()``, which CHECKS without consuming — displaying the
+    remaining runs must not spend one of them.
+    """
+    banner = licence_banner(licence_status())
+    if banner is None:
+        return
+    level, text = banner
+    st.sidebar.markdown("---")
+    {"error": st.sidebar.error, "warning": st.sidebar.warning}.get(
+        level, st.sidebar.info
+    )(text)
+
+
+def _licence_refused(exc: LicenseError) -> None:
+    """Show a licence refusal as a message a planner can act on.
+
+    The whole point of carrying the reason on ``LicenseError`` is that the
+    customer reads it. Letting it escape as a Streamlit traceback would show
+    them a stack instead of "trial exhausted, contact ...".
+    """
+    st.error(f"🔒 {exc.status.reason or 'This build is not licensed for that.'}")
 
 
 def _season_choices(raw_df: pd.DataFrame) -> list[int]:
@@ -318,14 +377,19 @@ def _comparison_section(raw_df: pd.DataFrame, freq: str, run_kwargs: dict) -> No
         return
 
     progress = st.progress(0.0, text="Starting…")
-    with st.spinner("Running scenarios…"):
-        run = run_scenarios(
-            raw_df, scenarios,
-            progress_callback=lambda i, n, name: progress.progress(
-                i / n, text=f"Scenario {i}/{n}: {name}"
-            ),
-            freq=freq, **run_kwargs,
-        )
+    try:
+        with st.spinner("Running scenarios…"):
+            run = run_scenarios(
+                raw_df, scenarios,
+                progress_callback=lambda i, n, name: progress.progress(
+                    i / n, text=f"Scenario {i}/{n}: {name}"
+                ),
+                freq=freq, **run_kwargs,
+            )
+    except LicenseError as exc:
+        progress.empty()
+        _licence_refused(exc)
+        return
     progress.empty()
     st.session_state["comparison"] = run
 
@@ -357,6 +421,14 @@ def _show_comparison(run) -> None:
     st.markdown("**Side by side** — one column per scenario.")
     st.dataframe(comparison_wide(run), use_container_width=True)
 
+    try:
+        _comparison_downloads(run)
+    except LicenseError as exc:
+        _licence_refused(exc)
+
+
+def _comparison_downloads(run) -> None:
+    """Write the comparison exports and offer them. Raises if not licensed."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         st.download_button(
@@ -374,6 +446,14 @@ def _show_comparison(run) -> None:
 
 def _download_buttons(forecast: pd.DataFrame) -> None:
     """Export via the engine exporters and offer the files for download."""
+    try:
+        _render_downloads(forecast)
+    except LicenseError as exc:
+        _licence_refused(exc)
+
+
+def _render_downloads(forecast: pd.DataFrame) -> None:
+    """Write the export files and offer them. Raises if export is not licensed."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         st.download_button(
@@ -407,6 +487,11 @@ def main() -> None:
         "Tet-aware demand forecasting for FMCG — upload your sales data and get "
         "per-SKU forecasts that account for the shifting Lunar New Year."
     )
+
+    # Licence state first, and OUTSIDE the upload guard: a customer whose trial
+    # has ended should learn it before spending time preparing a file, not after
+    # clicking Run. Shows nothing at all in an unlicensed (open) build.
+    _licence_panel()
 
     # --- 1. Upload --------------------------------------------------------
     uploaded = st.file_uploader(
@@ -464,18 +549,23 @@ def main() -> None:
         def _on_progress(done: int, total: int) -> None:
             progress.progress(done / total, text=f"Forecasting SKU {done}/{total}")
 
-        with st.spinner("Running forecast…"):
-            result = run_forecast(
-                raw_df,
-                freq=freq,
-                horizon=int(horizon),
-                tet_weight=float(tet_weight),
-                prophet_in_selection=bool(prophet_on),
-                progress_callback=_on_progress,
-                data_type=data_type,
-                excluded_years=excluded_years or None,
-                future_drivers=future_drivers,
-            )
+        try:
+            with st.spinner("Running forecast…"):
+                result = run_forecast(
+                    raw_df,
+                    freq=freq,
+                    horizon=int(horizon),
+                    tet_weight=float(tet_weight),
+                    prophet_in_selection=bool(prophet_on),
+                    progress_callback=_on_progress,
+                    data_type=data_type,
+                    excluded_years=excluded_years or None,
+                    future_drivers=future_drivers,
+                )
+        except LicenseError as exc:
+            progress.empty()
+            _licence_refused(exc)
+            return
         progress.empty()
         st.session_state["result"] = result
         st.session_state["raw_df"] = raw_df

@@ -25,6 +25,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 
 import pandas as pd
 
+from src.licensing import FEATURE_COMPARISON, licensed_operation
 from src.models.registry import MODEL_REGISTRY
 from src.pipeline import run_forecast
 
@@ -228,40 +229,51 @@ def run_scenarios(
         ValueError: If the scenario definitions are invalid (see
             ``validate_scenarios``) — that is a caller mistake, caught before
             any expensive work starts.
+        LicenseError: If a commercial build refuses the comparison. Raised
+            BEFORE the first scenario, so an unlicensed comparison is one clear
+            message rather than a report of failed scenarios.
     """
     validate_scenarios(scenarios)
 
     runs: list[ScenarioRun] = []
     total = len(scenarios)
-    for index, scenario in enumerate(scenarios, start=1):
-        if progress_callback is not None:
-            progress_callback(index, total, scenario.name)
+    # ONE licensed operation for the whole comparison. A comparison answers a
+    # single question ("how much does it move if..."), so it costs one run no
+    # matter how many scenarios the planner ticked; the per-scenario
+    # `run_forecast` calls inside verify without spending. Note the per-scenario
+    # `except` below would otherwise swallow a LicenseError into a "failed
+    # scenario", hiding the one message the customer needs to act on.
+    with licensed_operation(FEATURE_COMPARISON):
+        for index, scenario in enumerate(scenarios, start=1):
+            if progress_callback is not None:
+                progress_callback(index, total, scenario.name)
 
-        params = {**shared, **dict(scenario.params)}
-        try:
-            result = run_forecast(raw, **params)
-        except Exception as exc:  # noqa: BLE001 - one scenario must not kill the rest
-            _log.warning("Scenario %r failed: %r", scenario.name, exc)
-            runs.append(
-                ScenarioRun(scenario, failed=True, error=f"{type(exc).__name__}: {exc}")
-            )
-            continue
-
-        if result.get("blocked"):
-            reasons = "; ".join(
-                str(getattr(err, "message", err)) for err in result.get("errors", [])
-            )
-            runs.append(
-                ScenarioRun(
-                    scenario,
-                    result=result,
-                    failed=True,
-                    error=f"Blocked by the input gate: {reasons}",
+            params = {**shared, **dict(scenario.params)}
+            try:
+                result = run_forecast(raw, **params)
+            except Exception as exc:  # noqa: BLE001 - one scenario must not kill the rest
+                _log.warning("Scenario %r failed: %r", scenario.name, exc)
+                runs.append(
+                    ScenarioRun(scenario, failed=True,
+                                error=f"{type(exc).__name__}: {exc}")
                 )
-            )
-            continue
+                continue
 
-        runs.append(ScenarioRun(scenario, result=result))
+            if result.get("blocked"):
+                reasons = "; ".join(
+                    str(getattr(err, "message", err)) for err in result.get("errors", [])
+                )
+                runs.append(
+                    ScenarioRun(
+                        scenario,
+                        result=result,
+                        failed=True,
+                        error=f"Blocked by the input gate: {reasons}",
+                    )
+                )
+                continue
+
+            runs.append(ScenarioRun(scenario, result=result))
 
     return ComparisonRun(runs)
 

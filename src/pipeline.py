@@ -47,6 +47,8 @@ from src.ingestion.validator import (
     ValidationMessage,
     validate_sales_data,
 )
+from src.licensing import enforce
+from src.licensing.gate import FEATURE_FORECAST
 from src.models.registry import get_model
 from src.selection.selector import (
     apply_frequency,
@@ -264,6 +266,7 @@ def run_forecast(
     data_type: Optional[str] = None,
     excluded_years: Optional[list[int]] = None,
     future_drivers: Optional[pd.DataFrame] = None,
+    selection_overrides: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Run the whole forecast pipeline and return output + diagnostics.
 
@@ -287,6 +290,10 @@ def run_forecast(
             optionally the group columns to scope them). A driver is used
             only when it is fully specified for the horizon — the pipeline
             never invents one.
+        selection_overrides: Optional selection-config overrides, e.g.
+            ``{"guards": {"holdout_folds": 1}}``. Scenario comparison passes
+            these through, so a planner can run "with the guard on" beside
+            "without" and see the difference rather than take it on trust.
 
     Returns:
         A dict with ``forecast`` (schema-validated long DataFrame),
@@ -295,11 +302,24 @@ def run_forecast(
         ``errors`` from the ingestion gate, the resolved ``data_type``, and
         the output ``schema_version``.
     """
+    # Commercial licensing seam (CLAUDE.md sec 5). Unrestricted unless a build
+    # registers a provider, so the open build and the commercial build run the
+    # same forecasting code. ONE call, at the entry point — the engine below
+    # this line knows nothing about licensing. (The other two gates live at the
+    # other two entry points: run_scenarios and the export gate. Never deeper.)
+    enforce(FEATURE_FORECAST)
+
     sel_cfg = load_selection_config()
     if tet_weight is not None:
         sel_cfg = {**sel_cfg, "tet_weight": float(tet_weight)}
     if prophet_in_selection is not None:
         sel_cfg = {**sel_cfg, "prophet_in_selection": bool(prophet_in_selection)}
+    if selection_overrides:
+        # Shallow merge, except `guards`, which is merged one level deeper so a
+        # caller can switch ONE guard on without restating the whole block.
+        guards = {**(sel_cfg.get("guards") or {}),
+                  **(selection_overrides.get("guards") or {})}
+        sel_cfg = {**sel_cfg, **selection_overrides, "guards": guards}
 
     # The DEFAULT frequency comes from config, not from a literal here. It used
     # to be hardcoded "M", which meant `aggregation.default_freq` had no effect

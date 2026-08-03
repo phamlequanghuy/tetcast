@@ -272,3 +272,85 @@ def test_ui_survives_a_dirty_upload_end_to_end() -> None:
 
     at = _app_with_upload(raw)
     assert not at.exception, at.exception
+
+
+# --- Licence display and refusal (session 37) ----------------------------------
+from datetime import date, timedelta  # noqa: E402
+
+from src.licensing import LicenseStatus, reset_provider, set_provider  # noqa: E402
+from src.licensing.trial import TrialProvider  # noqa: E402
+
+
+@pytest.fixture()
+def _open_build():
+    """Restore the unrestricted default however the test ends."""
+    yield
+    reset_provider()
+
+
+def test_an_open_build_shows_no_licensing_furniture() -> None:
+    """The seam must be invisible when nothing is licensed — otherwise the
+    owner's own use, and every demo, carries a panel about a licence that does
+    not exist."""
+    assert ui.licence_banner(LicenseStatus()) is None
+
+
+def test_the_banner_states_the_terms_while_they_still_hold() -> None:
+    """Visible BEFORE it bites, not at the moment it does."""
+    expiry = date(2026, 9, 14)
+    level, text = ui.licence_banner(LicenseStatus(
+        allowed=True, licensee="Acme JSC", runs_remaining=3, expires_on=expiry,
+    ))
+    assert level == "info"
+    assert "Acme JSC" in text and "3 runs remaining" in text
+    assert "2026-09-14" in text
+
+
+def test_the_last_run_is_a_warning_not_a_footnote() -> None:
+    """A planner needs to know it is their last one BEFORE clicking Run."""
+    level, text = ui.licence_banner(
+        LicenseStatus(allowed=True, licensee="Acme", runs_remaining=1)
+    )
+    assert level == "warning"
+    assert "1 run remaining" in text  # singular — it is read by a human
+
+
+def test_a_refusal_is_shown_as_the_reason_the_engine_gave() -> None:
+    """The reason says what to DO; paraphrasing it in the UI would lose that."""
+    level, text = ui.licence_banner(LicenseStatus(
+        allowed=False, licensee="Acme",
+        reason="The trial licence for Acme has used all 3 runs; call sales.",
+    ))
+    assert level == "error"
+    assert "call sales" in text
+
+
+def test_an_exhausted_licence_reaches_the_user_as_a_message(tmp_path, _open_build) -> None:
+    """END TO END, and the whole point of the session: a locked-out customer
+    must see the reason, not a Streamlit traceback."""
+    set_provider(TrialProvider(
+        "Acme JSC", max_runs=0, state_path=tmp_path / "trial.json",
+        contact="email sales@example.com",
+    ))
+
+    at = _app_with_upload(_raw(skus=("BIG",), n_years=4), timeout=120)
+
+    assert not at.exception, at.exception
+    messages = [e.value for e in at.error]
+    assert any("Acme JSC" in msg for msg in messages), messages
+    assert any("sales@example.com" in msg for msg in messages), messages
+
+
+def test_showing_the_licence_does_not_spend_a_run(tmp_path, _open_build) -> None:
+    """Booting the app renders the panel; rendering must not cost a run."""
+    state = tmp_path / "trial.json"
+    set_provider(TrialProvider("Acme JSC", max_runs=3, state_path=state))
+
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(str(_APP_PATH)).run(timeout=60)
+    at.run(timeout=60)
+
+    assert not at.exception, at.exception
+    assert any("Acme JSC" in msg.value for msg in at.info), "licence panel missing"
+    assert not state.exists(), "displaying the licence consumed a run"

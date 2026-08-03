@@ -21,7 +21,11 @@ import numpy as np
 import pandas as pd
 
 from src.adjustment.overrides import Override, apply_overrides
-from src.aggregation.aggregator import aggregate_sales, scale_warnings
+from src.aggregation.aggregator import (
+    aggregate_sales,
+    load_aggregation_config,
+    scale_warnings,
+)
 from src.calendar.features import (
     PHASE_NORMAL,
     add_tet_period_features,
@@ -44,7 +48,11 @@ from src.ingestion.validator import (
     validate_sales_data,
 )
 from src.models.registry import get_model
-from src.selection.selector import load_selection_config, select_best_model
+from src.selection.selector import (
+    apply_frequency,
+    load_selection_config,
+    select_best_model,
+)
 
 _DEFAULT_HORIZON = 6
 # Demand drivers a model may use as exogenous features, when — and only when —
@@ -293,8 +301,15 @@ def run_forecast(
     if prophet_in_selection is not None:
         sel_cfg = {**sel_cfg, "prophet_in_selection": bool(prophet_in_selection)}
 
-    freq = (freq or "M").upper()[:1]
+    # The DEFAULT frequency comes from config, not from a literal here. It used
+    # to be hardcoded "M", which meant `aggregation.default_freq` had no effect
+    # on the main entry point at all — a config key that did nothing.
+    freq = (freq or load_aggregation_config()["default_freq"]).upper()[:1]
     group_cols = list(group_cols) if group_cols else ["sku"]
+
+    # The backtest shape is expressed in periods, so it must follow the
+    # frequency (see selector.apply_frequency).
+    sel_cfg = apply_frequency(sel_cfg, freq)
 
     # Sell-in and sell-out peak at different times, so the data type decides
     # which Tet phase-window profile every downstream step uses.

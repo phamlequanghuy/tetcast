@@ -32,7 +32,7 @@ from src.adjustment.overrides import (
     Override,
     apply_overrides,
 )
-from src.aggregation.aggregator import aggregate_sales
+from src.aggregation.aggregator import aggregate_sales, load_aggregation_config
 from src.calendar.features import COL_TET_YEAR, add_tet_features
 from src.comparison.report import (
     COL_DELTA_PCT,
@@ -421,7 +421,16 @@ def main() -> None:
 
     # --- 2. Configuration -------------------------------------------------
     st.sidebar.header("Configuration")
-    freq = st.sidebar.selectbox("Aggregation period", ["M", "W"], index=0)
+    periods = ["W", "M"]
+    default_freq = load_aggregation_config()["default_freq"]
+    freq = st.sidebar.selectbox(
+        "Aggregation period", periods,
+        index=periods.index(default_freq) if default_freq in periods else 0,
+        help="Weekly is the default: that is where Tet-awareness measurably "
+             "helps. At monthly resolution Tet is always 'January or February' "
+             "and an ordinary seasonal model captures most of it. Choose "
+             "monthly if you plan monthly or your data is too sparse weekly.",
+    )
     data_type = st.sidebar.selectbox(
         "Data type", [SELL_IN, SELL_OUT], index=0,
         help="Sell-in peaks earlier than sell-out: distributors stock up before "

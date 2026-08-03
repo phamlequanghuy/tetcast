@@ -59,7 +59,31 @@ _DEFAULT_SELECTION_CONFIG: dict[str, Any] = {
     "backtest_step": 3,
     "intermittent_candidates": ["croston", "tsb", "moving_average"],
     "regular_candidates": ["holt_winters", "linear_regression", "sarimax", "moving_average"],
+    # Per-frequency overrides for the backtest shape (see config.yaml).
+    "weekly": {},
 }
+
+# Backtest keys that a frequency block may override.
+_FREQUENCY_TUNED_KEYS = ("backtest_horizon", "backtest_min_train", "backtest_step")
+
+
+def apply_frequency(config: dict[str, Any], freq: str) -> dict[str, Any]:
+    """Return ``config`` with any frequency-specific backtest overrides applied.
+
+    The backtest shape is expressed in PERIODS, so it cannot be frequency
+    neutral. The monthly defaults (horizon 3, 4 folds) would score only the
+    last ~12 weeks of a weekly series — usually a window with no Tet in it at
+    all. The Tet-weighted score would then have nothing to weigh and silently
+    degrade to plain overall WMAPE, which defeats per-SKU selection.
+    """
+    if not str(freq).upper().startswith("W"):
+        return dict(config)
+    overrides = config.get("weekly") or {}
+    tuned = dict(config)
+    for key in _FREQUENCY_TUNED_KEYS:
+        if key in overrides:
+            tuned[key] = overrides[key]
+    return tuned
 _FALLBACK_MODEL = "moving_average"
 
 

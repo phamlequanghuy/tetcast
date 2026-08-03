@@ -89,7 +89,17 @@ comparison:
 # Aggregation: roll raw transactions up to SKU x period before forecasting,
 # and guard against oversized datasets.
 aggregation:
-  default_freq: "M"                       # "W" (weekly) or "M" (monthly)
+  # "W" (weekly) or "M" (monthly).
+  #
+  # WEEKLY IS THE DEFAULT because that is where Tet-awareness actually pays.
+  # Measured in tests/accuracy: weekly cuts Tet-window WMAPE ~26% versus fixed
+  # seasonality, while MONTHLY shows no advantage at all — every Tet from
+  # 2017-2035 falls between 22 Jan and 16 Feb, so at monthly resolution Tet is
+  # always "January or February" and an ordinary 12-month seasonal model
+  # already captures it. Switch to "M" if the client plans monthly or their
+  # data is too sparse for weekly buckets; the rest of the framework (data
+  # gates, per-SKU selection, overrides, scenario comparison) works either way.
+  default_freq: "W"
   chunk_size: 100000                      # rows per chunk for large-file reading
   large_dataset_row_threshold: 1000000    # warn above this many raw rows
   large_selection_product_threshold: 5000 # warn if (#SKU x #candidate models) exceeds this
@@ -111,9 +121,21 @@ selection:
   intermittent_zero_ratio_threshold: 0.3  # zero-period ratio above this => intermittent SKU
   prophet_in_selection: false           # include Prophet as a candidate (slow -> off by default)
   apply_bias_correction: false          # learn a bias correction for the winning model
+  # Backtest shape, in PERIODS. The values below are for monthly data.
   backtest_horizon: 3                   # forecast horizon per backtest fold
   backtest_min_train: 12                # minimum training points before scoring
   backtest_step: 3                      # origin step between folds
+
+  # Weekly overrides. A week is not a month: with the monthly numbers the
+  # backtest would score only the last ~12 WEEKS, which usually contains no Tet
+  # at all — the Tet-weighted score would then have no Tet data to weigh and
+  # would quietly collapse to plain overall WMAPE, losing the whole point of
+  # per-SKU selection. These values make the backtest span a full year so at
+  # least one Tet season is always scored.
+  weekly:
+    backtest_horizon: 13                # ~a quarter per fold
+    backtest_min_train: 104             # ~2 years before scoring starts
+    backtest_step: 13
   intermittent_candidates: [croston, tsb, moving_average]
   regular_candidates: [holt_winters, linear_regression, sarimax, moving_average]
 

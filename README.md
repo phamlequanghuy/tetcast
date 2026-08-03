@@ -34,7 +34,12 @@ SaaS without touching the core.
   as exactly that — and because Tet shifts, which part of the month is affected
   shifts too.
 - **Per-SKU best model**: auto-selected via rolling-origin backtest scored with
-  **WMAPE weighted toward the Tet period** (where errors cost most).
+  **WMAPE weighted toward the Tet period** (where errors cost most) — and
+  with optional guards against the backtest's own blind spot: hold the most
+  recent fold out of scoring and use it as a veto, so a model that wins on
+  average while collapsing on the data closest to the forecast is rejected.
+  Measured, and OFF by default — worth enabling if you turn on Tier 3
+  candidates. See `selection.guards` in `config/config.yaml`.
 - **Sell-in vs sell-out aware**: the two are not the same series. Distributors
   stock up before consumers buy, so sell-in gets its own (earlier) Tet phase
   windows and an explicit channel-stocking caveat — a sell-in peak is a
@@ -175,7 +180,35 @@ The engine follows semantic versioning (`src.__version__`); see `CHANGELOG.md`.
 The export schema is versioned separately (`OUTPUT_SCHEMA_VERSION`) so Power BI
 reports built against it stay stable across engine releases.
 
+## Licensing
+This is proprietary software — see `LICENSE`. It is not open-source, and use
+requires a written agreement.
+
+The engine ships with **no restrictions**: with no licence provider registered,
+`src/licensing` allows everything and records nothing, so the open build and a
+commercial build run identical forecasting code. A commercial build registers a
+provider at start-up and changes nothing else:
+
+```python
+from src.licensing import set_provider
+from src.licensing.trial import TrialProvider
+
+set_provider(TrialProvider(licensee="Acme JSC", max_runs=3))
+```
+
+Three features are gated — forecast, comparison and export. A whole customer
+action costs one run however many times the engine runs internally, and the run
+counter applies to producing forecasts, not to exporting ones already produced.
+A provider that fails allows the run and warns: a licence bug must not cost a
+customer their planning cycle.
+
+This is a seam, not a security boundary. Code that runs on someone else's
+machine can be read; the enforceable protection is the contract.
+
 ## Not built yet
-Tier 3/4 models (XGBoost, LightGBM, Ensemble, Hierarchical, deep learning) are
-registered scaffolds that raise `NotImplementedError`. The PDF report exporter
-is also not implemented.
+Tier 4 models (LSTM, GRU, N-BEATS, TFT) are registered scaffolds that raise
+`NotImplementedError`. Tier 3 (XGBoost, LightGBM, ensemble, hierarchical
+reconciliation) IS implemented, but is deliberately excluded from the default
+candidate list: measured on the accuracy harness it made the Tet-window forecast
+worse, through selection overfitting. Enable it via config only with your own
+backtest evidence. The PDF report exporter is also not implemented.

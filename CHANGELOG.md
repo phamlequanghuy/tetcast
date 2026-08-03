@@ -9,6 +9,57 @@ schema version are described in `src/__init__.py`.
 
 ## [Unreleased]
 
+### Added
+
+- Weekly aggregation as the default (`aggregation.default_freq: W`), with a
+  frequency-aware backtest shape so per-SKU selection still scores a window
+  containing Tet. Measured: Tet-window WMAPE 28.9% -> 27.5%.
+- Tier 3 models — ensemble, XGBoost, LightGBM — and hierarchical reconciliation
+  (bottom-up rollup, top-down allocation, coherence report). Registered and
+  configurable but deliberately NOT default candidates: measured to make the
+  forecast worse through selection overfitting.
+- `calendar/fit_windows.py`: fit Tet phase windows from a client's own sales
+  history instead of using the shipped estimate, with a config block to paste and
+  a comparison against the profile in use. Refuses to fit on one season or a
+  series with no Tet peak.
+- Commercial licensing extension point (`src/licensing/`): a `LicenseProvider`
+  contract checked at three entry points — forecast, comparison and export —
+  unrestricted unless a build registers a provider, plus a reference
+  `TrialProvider` (run-limited, optionally date-limited). A provider failure
+  never blocks a customer's run. A whole customer action costs one run however
+  many times the engine runs internally, and the run counter applies to
+  forecasts, not to exporting work already produced.
+- Licence visibility in the UI: the sidebar shows the licensee, runs remaining
+  and expiry (displaying never spends a run), and a refusal is rendered as the
+  reason the licence gave instead of raising. Nothing is shown at all in a build
+  with no licence installed.
+- `LICENSE`: proprietary, all rights reserved. Use requires a separate written
+  agreement; the technical licence check is stated to be an operational
+  convenience, not the grant of permission.
+- `selection.guards` (`src/selection/guards.py`): optional guards against
+  selection overfitting — hold the most recent backtest fold out of scoring and
+  use it as a veto, penalise fold-to-fold instability, or apply the
+  one-standard-error rule. All OFF by default; measured on four synthetic
+  markets. The holdout veto cuts Tet-window WMAPE by 5-11 points when Tier 3
+  candidates are enabled, which is the configuration it is recommended for.
+- `run_forecast(selection_overrides=...)`, so a guard (or any selection setting)
+  can be switched on per run and compared as a scenario rather than taken on
+  trust.
+
+### Changed
+
+- Config loading consolidated into `src/config_io`; `yaml.safe_load` now appears
+  in exactly one place in `src/` instead of fifteen.
+
+### Fixed
+
+- Trial licences refused their own final run: the run was authorised from the
+  count before increment but the returned status came from the count after it,
+  so a 3-run trial delivered 2 and a 1-run licence refused everything.
+- The output gate runs inside a forecast, so on a trial's final run the export
+  check saw a counter that run had just spent and refused a forecast the licence
+  had already granted — the customer received numbers they could not save.
+
 ## [0.1.0] - 2026-08-02
 
 First tagged release. The engine runs end-to-end, is scale-validated on a

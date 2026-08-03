@@ -31,6 +31,12 @@ Run:  python -m tests.accuracy.run_selection_guard
       python -m tests.accuracy.run_selection_guard --quick        (one origin)
       python -m tests.accuracy.run_selection_guard --seed 7       (another market)
       python -m tests.accuracy.run_selection_guard --only none,holdout(1)
+      python -m tests.accuracy.run_selection_guard --wide          (12 SKUs,
+          including fast-growing and declining ones — the shapes a model that
+          cannot extrapolate actually fails on)
+      python -m tests.accuracy.run_selection_guard --repeat 3      (noise floor:
+          the same configuration several times; boosted trees are not
+          reproducible run to run, so the spread bounds any claim)
 """
 
 from __future__ import annotations
@@ -43,7 +49,7 @@ import pandas as pd
 
 from src.evaluation.metrics import wmape
 from src.pipeline import run_forecast
-from tests.accuracy.generate_market import generate_market
+from tests.accuracy.generate_market import WIDE_CATALOGUE, generate_market
 from tests.accuracy.run_accuracy import aggregate_truth, is_tet_period
 
 FREQ = "W"
@@ -122,6 +128,29 @@ def _option(argv: list[str], flag: str) -> Optional[str]:
     return argv[argv.index(flag) + 1] if flag in argv and argv.index(flag) + 1 < len(argv) else None
 
 
+def repeat_cell(
+    raw: pd.DataFrame,
+    origins: list[str],
+    candidates: list[str],
+    guards: dict[str, Any],
+    times: int,
+) -> tuple[list[float], list[float]]:
+    """Run the SAME configuration ``times`` over, and return every score.
+
+    Nothing here is random by design — the market is seeded and the models are
+    deterministic in principle. In practice the boosted trees are not: repeats
+    of one configuration have landed 2+ WMAPE points apart. Any claimed
+    improvement smaller than that spread is not an improvement, so the spread
+    has to be measured before the improvement is quoted.
+    """
+    tet_scores, all_scores = [], []
+    for _ in range(times):
+        tet, overall, _ = tet_wmape(raw, origins, candidates, guards)
+        tet_scores.append(tet)
+        all_scores.append(overall)
+    return tet_scores, all_scores
+
+
 def main(argv: Optional[list[str]] = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     origins = ORIGINS[:1] if "--quick" in argv else ORIGINS
@@ -132,9 +161,30 @@ def main(argv: Optional[list[str]] = None) -> None:
         if only else GUARD_SETTINGS
     )
 
-    raw = generate_market(2017, 2025, seed=seed)
+    repeat = int(_option(argv, "--repeat") or 0)
+    # The default five-SKU catalogue is mildly-growing by construction, which
+    # is the friendliest possible ground for a model that cannot extrapolate.
+    # `--wide` adds fast-growing and declining SKUs, where that weakness bites.
+    catalogue = WIDE_CATALOGUE if "--wide" in argv else None
+    raw = generate_market(2017, 2025, seed=seed, skus=catalogue)
+
+    if repeat:
+        # Noise floor first: an "improvement" inside this spread is not one.
+        print(f"Repeatability: the SAME configuration run {repeat} times, "
+              f"market seed {seed}, {len(origins)} origin(s)\n")
+        for set_name, candidates in (("Tier 1+2", TIER_1_2), ("+ Tier 3", WITH_TIER_3)):
+            for guard_name, guards in settings.items():
+                tet, overall = repeat_cell(raw, origins, candidates, guards, repeat)
+                spread = max(tet) - min(tet)
+                print(f"  {set_name:<10} {guard_name:<18} Tet "
+                      f"{', '.join(f'{t * 100:.1f}' for t in tet)}"
+                      f"  spread {spread * 100:.1f}pp   "
+                      f"overall {', '.join(f'{o * 100:.1f}' for o in overall)}")
+        return
+
     print(f"Synthetic market: {len(raw)} transactions, "
-          f"{raw['sku'].nunique()} SKUs, weekly, horizon {HORIZON}, seed {seed}")
+          f"{raw['sku'].nunique()} SKUs, weekly, horizon {HORIZON}, seed {seed}"
+          f"{', WIDE catalogue' if catalogue else ''}")
     print(f"Origins: {', '.join(origins)}")
     print("Mean Tet-window WMAPE %, lower is better\n")
 

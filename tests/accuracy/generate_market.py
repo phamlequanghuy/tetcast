@@ -51,9 +51,9 @@ def tet_multiplier(days_to_tet: float, kind: str = "regular") -> float:
     d = float(days_to_tet)
     if kind == "gift":            # Tet gift boxes: enormous spike, dead otherwise
         peak, width, collapse = 12.0, 18.0, 0.05
-    elif kind == "staple":        # year-round staple: mild Tet lift
+    elif kind in ("staple", "declining"):   # year-round staple: mild Tet lift
         peak, width, collapse = 1.35, 30.0, 0.85
-    else:                         # regular confectionery
+    else:                         # regular confectionery (incl. fast-growing)
         peak, width, collapse = 3.2, 24.0, 0.45
 
     if d <= 0:                    # run-up: gaussian rise into Tet
@@ -81,6 +81,26 @@ SKU_KINDS = {
     "GIFT001": "gift",
     "STAPLE001": "staple",
     "STAPLE002": "staple",
+}
+
+# Annual growth by kind. `regular` / `gift` / `staple` draw a modest rate, which
+# is what the accuracy tier has always used and must keep using — its numbers
+# are pinned. The two shapes below are additive, for asking a question the
+# original catalogue cannot: a model that CANNOT EXTRAPOLATE is only exposed by
+# a series whose level leaves the range it trained on. A market of flat SKUs
+# flatters trees and answers nothing.
+_GROWTH_BY_KIND = {
+    "growth": (1.25, 1.35),        # fast-growing launch: the hardest case
+    "declining": (0.78, 0.90),     # a SKU being delisted
+}
+
+# A deliberately varied catalogue for stress-testing selection decisions.
+WIDE_CATALOGUE = {
+    "CONF001": "regular", "CONF002": "regular", "CONF003": "regular",
+    "GIFT001": "gift", "GIFT002": "gift",
+    "STAPLE001": "staple", "STAPLE002": "staple", "STAPLE003": "staple",
+    "GROWTH001": "growth", "GROWTH002": "growth",
+    "DECLINE001": "declining", "DECLINE002": "declining",
 }
 
 
@@ -112,9 +132,16 @@ def generate_market(
 
     rows: list[dict] = []
     for index, (sku, kind) in enumerate(catalogue.items()):
-        base = {"regular": 400.0, "gift": 150.0, "staple": 900.0}[kind]
+        base = {
+            "regular": 400.0, "gift": 150.0, "staple": 900.0,
+            "growth": 300.0, "declining": 700.0,
+        }[kind]
         base *= 1.0 + 0.25 * index
-        growth = 1.0 + rng.uniform(0.02, 0.08)      # modest annual growth
+        if kind in _GROWTH_BY_KIND:
+            low, high = _GROWTH_BY_KIND[kind]
+            growth = rng.uniform(low, high)
+        else:
+            growth = 1.0 + rng.uniform(0.02, 0.08)  # modest annual growth
 
         for date in dates:
             day = date.date()

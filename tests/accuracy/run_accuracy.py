@@ -31,8 +31,9 @@ main thing this file established:
   different WEEKS, so a fixed 52-week season smears the peak across the wrong
   ones and cannot recover.
 
-That is a product finding, not just a test result: the framework's default
-frequency is monthly, which is exactly where its Tet advantage does not show.
+That was a product finding, not just a test result: the default frequency was
+monthly, which is exactly where the Tet advantage does not show. Session 33c
+changed the default to weekly on the strength of it.
 
 Run:  python -m tests.accuracy.run_accuracy
 """
@@ -266,8 +267,8 @@ def main() -> None:
     print("resolution the two-to-three week shift lands in different weeks and a")
     print("fixed 52-week season cannot follow it.")
     print()
-    print("The framework defaults to MONTHLY, which is where the Tet advantage")
-    print("does NOT show. Consider that when positioning the product.")
+    print("The framework DEFAULTS TO WEEKLY (since session 33c) for exactly this")
+    print("reason, so the shipped configuration is the one the claim holds for.")
     print()
     print("NOTE: synthetic data. Evidence the METHOD recovers a shifting Tet")
     print("effect, NOT a performance claim for a customer's real series.")

@@ -269,20 +269,35 @@ def test_boosting_models_are_not_default_selection_candidates() -> None:
     free upgrade. If someone adds them to the default lists, this test should
     fail and send them to re-measure first.
 
-    UPDATE (session 38) — THE NUMBERS ABOVE ARE NO LONGER THE WHOLE STORY.
-    The holdout guard now shipping (`selection.guards.holdout_folds: 1`,
-    src/selection/guards.py) targets exactly the mechanism described above, and
-    with it enabled a Tier 3 candidate list beat the shipped Tier 1+2 list on
-    all FOUR synthetic markets measured — Tet-window WMAPE 18.6-23.2% against
-    24.3-27.4%. That is a strong signal that this pin is now costing accuracy.
+    SESSION 38-39 RE-EXAMINED THIS AND THE PIN SURVIVED, with better evidence.
 
-    It is deliberately NOT acted on yet. The evidence comes from one synthetic
-    generator with five SKUs, measured with a guard invented in the same
-    session — the same "it wins on my data" reasoning the guard exists to
-    distrust. Promoting Tier 3 needs a broader sweep (more SKU shapes, longer
-    and shorter histories) or a client's real series, plus a decision about the
-    runtime cost (selection took roughly twice as long with trees in the list).
-    Re-measure with: python -m tests.accuracy.run_selection_guard
+    Session 38 added an optional selection guard (hold the most recent backtest
+    fold out of scoring and use it as a veto, `selection.guards.holdout_folds`)
+    aimed exactly at the mechanism above. With it enabled, Tier 3 looked
+    promising on the five-SKU market: better than the shipped Tier 1+2 list on
+    three of four seeds.
+
+    Session 39 asked why that catalogue was so friendly, and the answer was that
+    it grows only 2-8% a year — so nearly every test point sits inside the range
+    the trees trained on, the one condition under which they do NOT fail. On a
+    catalogue that also contains fast-growing and declining SKUs
+    (`WIDE_CATALOGUE` in tests/accuracy/generate_market.py, shapes pinned by
+    tests/test_market_generator.py), Tier 3 loses:
+
+        market        T1+2    T1+2 +guard    +T3     +T3 +guard
+        wide/default  33.3    33.4           39.0    41.0
+        wide/seed 7   34.4    33.7           36.4    32.0
+
+    Across six market/catalogue combinations Tier 3 wins some and loses badly on
+    others, and the losses line up with the SKUs that TREND — the documented
+    limitation appearing exactly where theory says it should. That is a far
+    better reason to keep these out of the defaults than the single measurement
+    session 34 had.
+
+    Not noise either: repeats of an identical configuration differ by 0.0pp
+    (measured, three repeats), so these gaps are real.
+
+    Re-measure with: python -m tests.accuracy.run_selection_guard [--wide]
     """
     from src.selection.selector import load_selection_config
 

@@ -271,15 +271,15 @@ def test_the_shipped_default_enables_no_guard() -> None:
     rolling origins). Tet-window WMAPE %, overall in brackets:
 
         market    no guard       holdout(1)     no guard +T3   holdout(1) +T3
-        default   27.5 (16.1)    26.1 (13.9)    34.0 (20.8)    23.2 (13.2)
-        seed 7    26.8 (16.0)    26.9 (14.8)    27.4 (17.0)    20.5 (12.5)
-        seed 42   25.6 (15.2)    24.3 (13.3)    24.0 (14.7)    19.2 (11.3)
-        seed 2026 26.6 (16.1)    27.4 (14.9)    27.4 (16.1)    18.6 (11.5)
+        default   27.5 (16.1)    26.1 (13.9)    34.0 (20.8)    32.3 (19.9)
+        seed 7    26.8 (16.0)    26.9 (14.8)    27.4 (17.0)    22.9 (14.3)
+        seed 42   25.6 (15.2)    24.3 (13.3)    24.0 (14.7)    22.8 (13.5)
+        seed 2026 26.6 (16.1)    27.3 (14.8)    27.4 (16.1)    19.3 (12.3)
 
     On the SHIPPED candidate set the Tet column is a wash (2 better, 2 worse,
-    mean -0.4pp) and overall WMAPE is better in 4 of 4 (mean -1.6pp). The
-    protection is what earns it: with Tier 3 candidates enabled it removes the
-    selection-overfitting failure entirely.
+    mean -0.5pp) and overall WMAPE is better in 4 of 4 (mean -1.6pp). With Tier
+    3 candidates enabled the veto helps in 4 of 4 (mean 4.0 points) without
+    erasing the problem — the worst market still lands at 32.3%.
 
     Four markets rather than one on purpose — picking the guard that wins on a
     single synthetic market would be selection overfitting one level up.

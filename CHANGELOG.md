@@ -40,8 +40,10 @@ schema version are described in `src/__init__.py`.
   selection overfitting — hold the most recent backtest fold out of scoring and
   use it as a veto, penalise fold-to-fold instability, or apply the
   one-standard-error rule. All OFF by default; measured on four synthetic
-  markets. The holdout veto cuts Tet-window WMAPE by 5-11 points when Tier 3
-  candidates are enabled, which is the configuration it is recommended for.
+  markets. The holdout veto improves Tet-window WMAPE by a mean of 4.0 points
+  when Tier 3 candidates are enabled, which is the configuration it is
+  recommended for — though Tier 3 itself remains off by default, and is worse
+  than the shipped candidate list on SKUs with a strong trend.
 - `run_forecast(selection_overrides=...)`, so a guard (or any selection setting)
   can be switched on per run and compared as a scenario rather than taken on
   trust.

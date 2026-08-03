@@ -23,18 +23,20 @@ WHAT SHIPS, AND WHY (measured on four independently generated markets)
 **Every guard is OFF by default, and that is the measurement's verdict, not
 caution.** Weekly, three rolling origins, Tet-window WMAPE:
 
-- The holdout veto RESCUES a Tier 3 candidate list decisively — 34.0->23.2,
-  27.4->20.5, 24.0->19.2, 27.4->18.6 across the four markets. That is the
-  failure this module was built for, and it is fixed.
+- The holdout veto improves a Tier 3 candidate list in 4 of 4 markets —
+  34.0->32.3, 27.4->22.9, 24.0->22.8, 27.4->19.3, a mean of 4.0 points. That is
+  the failure this module was built for, and it is reduced but not erased: the
+  worst market still ends at 32.3%, above the 27.5% the shipped Tier 1+2 list
+  reaches without any guard at all.
 - On the SHIPPED Tier 1+2 list the same veto is a wash on the Tet window (2
-  markets better, 2 worse, mean -0.4pp) while improving overall WMAPE in 4 of 4
+  markets better, 2 worse, mean -0.5pp) while improving overall WMAPE in 4 of 4
   (mean -1.6pp).
 - The stability penalty never fixed the Tier 3 case at all.
 - The one-standard-error rule made the shipped case clearly WORSE (27.5% ->
   32.7%) — a principled-sounding guard can still be wrong here, which is why
   these are measured rather than argued about.
 
-A ~0.4pp average on synthetic data does not buy a change to what every customer
+A ~0.5pp average on synthetic data does not buy a change to what every customer
 gets, especially against the KNOWN LIMITATION below. So the machinery ships,
 measured and configurable, and the default stays where the evidence leaves it.
 

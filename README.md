@@ -72,8 +72,15 @@ column: it is derived as volume-weighted `value / quantity`.
   dummies + promo/price).
 - **Tier 2**: SARIMAX (exogenous Tet), Prophet (Tet as custom holiday), Croston,
   TSB.
-- Tier 3/4 (XGBoost, LightGBM, Ensemble, Hierarchical, deep learning) are
-  scaffolded for later.
+- **Tier 3**: XGBoost, LightGBM, Ensemble, and hierarchical reconciliation
+  (`src/hierarchy/reconcile.py` — bottom-up rollup, top-down allocation from a
+  board target, coherence checking).
+  Tier 3 models are registered and configurable but deliberately NOT default
+  candidates: measured on `tests/accuracy/`, adding them made the Tet-window
+  forecast worse (27.5% -> 34.0% WMAPE), because a boosted tree wins the
+  selection backtest and then generalises poorly. Enable them per client only
+  when their data justifies it.
+- Tier 4 (deep learning) remains scaffolded.
 
 ## Install
 ```bash
@@ -81,7 +88,10 @@ python -m pip install -r requirements.txt
 ```
 Notes:
 - Python 3.11+.
-- `prophet` is optional and slow on native Windows (it compiles cmdstan). The
+- `prophet`, `xgboost` and `lightgbm` are optional. Every model that needs one
+  imports it lazily and falls back to a mean forecast if it is absent, so a
+  missing dependency costs accuracy rather than breaking a run.
+- `prophet` is slow on native Windows (it compiles cmdstan). The
   framework degrades gracefully if it is unavailable.
 
 ## Run the app

@@ -52,6 +52,10 @@ IMPLEMENTED = {
     "prophet",
     "croston",
     "tsb",
+    # Tier 3, session 34
+    "ensemble",
+    "xgboost",
+    "lightgbm",
 }
 
 

@@ -66,6 +66,30 @@ models:
     alpha_prob: 0.1              # smoothing for demand PROBABILITY (updated every period)
     alpha_size: 0.1              # smoothing for demand size (updated on sale periods)
 
+  # --- Tier 3 -----------------------------------------------------------------
+  ensemble:
+    members: [moving_average, holt_winters, linear_regression]
+    weighting: inverse_error     # inverse_error | equal
+    backtest_horizon: 3          # how each member is scored before weighting
+    backtest_min_train: 12
+    backtest_step: 3
+
+  # Gradient boosting turns the series into a table of lag + Tet features.
+  # Trees cannot extrapolate a trend beyond the training range, so these are
+  # CANDIDATES for per-SKU selection, never a blanket default.
+  xgboost:
+    lags: 3                      # how many past periods each row sees
+    n_estimators: 200
+    learning_rate: 0.05
+    max_depth: 3                 # shallow: one SKU series is a small dataset
+  lightgbm:
+    lags: 3
+    n_estimators: 200
+    learning_rate: 0.05
+    max_depth: 3
+    num_leaves: 7
+    min_child_samples: 3         # the library default (20) exceeds many SKU series
+
 # Bias control: detect & correct systematic over/under-forecasting, separately
 # for the Tet period and non-Tet periods.
 bias_correction:

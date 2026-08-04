@@ -42,6 +42,11 @@ env/
 .idea/
 .DS_Store
 
+# Licence trial counter — written next to the install at runtime. A mutation
+# run also drops one in the repo root when it corrupts the state path.
+.fmcg_trial.json
+*.state.json
+
 # Secrets
 .env
 *.key

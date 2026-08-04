@@ -432,3 +432,132 @@ def test_an_expired_licence_stops_export(tmp_path: Path) -> None:
     with pytest.raises(LicenseError) as excinfo:
         export_csv(_exportable(), tmp_path / "out.csv")
     assert "expired" in str(excinfo.value)
+
+
+# --- 8. gaps found by mutation testing (session 42) ------------------------------
+def test_the_feature_names_are_a_contract() -> None:
+    """A commercial build switches on these strings in its own provider.
+
+    Renaming a constant's VALUE would not break anything in this repo — both
+    sides move together — but it silently breaks every provider a customer or a
+    later build wrote against it. Same reasoning as the export schema version.
+    """
+    from src.licensing.gate import (
+        FEATURE_COMPARISON,
+        FEATURE_EXPORT,
+        FEATURE_FORECAST,
+    )
+
+    assert (FEATURE_FORECAST, FEATURE_EXPORT, FEATURE_COMPARISON) == (
+        "forecast", "export", "comparison",
+    )
+
+
+def test_a_status_cannot_be_edited_after_it_is_issued() -> None:
+    """The status is the licence's answer. If a display layer could edit it,
+    "3 runs remaining" on screen would stop meaning what the provider said."""
+    status = LicenseStatus(allowed=False, reason="Trial exhausted.")
+    with pytest.raises(Exception):
+        status.allowed = True  # type: ignore[misc]
+
+
+def test_details_defaults_to_an_empty_mapping_not_none() -> None:
+    """Callers read `status.details`; None would turn a display into a crash."""
+    assert LicenseStatus().details == {}
+
+
+def test_a_fresh_process_is_unrestricted_without_any_setup() -> None:
+    """The module-level default matters and the test fixture hides it.
+
+    Every test here resets the provider first, so nothing ever observed the
+    value `_provider` holds at import. In a real build the FIRST call happens
+    with no setup at all, and if that value were wrong the engine would fail on
+    attribute access before the safety net could catch it.
+    """
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "from src.licensing import enforce, current_provider, UnrestrictedProvider;"
+         "assert isinstance(current_provider(), UnrestrictedProvider);"
+         "assert enforce('forecast').allowed is True;"
+         "print('ok')"],
+        capture_output=True, text=True, cwd=str(Path(__file__).resolve().parents[1]),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "ok" in result.stdout
+
+
+def test_a_nested_operation_restores_the_one_around_it() -> None:
+    """Leaving the inner operation must not end the outer one early, or the
+    rest of the outer action would start being charged again."""
+    calls: list[str] = []
+
+    class Counting(LicenseProvider):
+        def check(self, feature: str) -> LicenseStatus:
+            return LicenseStatus(allowed=True, reason="check")
+
+        def consume(self, feature: str) -> LicenseStatus:
+            calls.append(feature)
+            return LicenseStatus(allowed=True, reason="consumed")
+
+    set_provider(Counting())
+    with licensed_operation(FEATURE_FORECAST):
+        with licensed_operation(FEATURE_FORECAST):
+            pass
+        # Still inside the OUTER operation: work here must inherit, not spend.
+        enforce(FEATURE_FORECAST)
+
+    assert calls == [FEATURE_FORECAST], f"charged more than once: {calls}"
+
+
+def test_the_default_trial_is_three_runs(tmp_path: Path) -> None:
+    """STRATEGY.md section 3B's free-test programme is "three runs, then it
+    locks". The number is a commercial commitment, so it is asserted."""
+    trial = TrialProvider("Acme JSC", state_path=tmp_path / "s.json")
+    assert trial.max_runs == 3
+
+    set_provider(trial)
+    for _ in range(3):
+        assert enforce(FEATURE_FORECAST).allowed is True
+    with pytest.raises(LicenseError):
+        enforce(FEATURE_FORECAST)
+
+
+def test_a_state_file_missing_its_counter_is_a_fresh_trial(tmp_path: Path) -> None:
+    """A file written by an older build, or truncated, must not cost a run."""
+    state = tmp_path / "s.json"
+    state.write_text(json.dumps({"licensee": "Acme JSC"}), encoding="utf-8")
+
+    trial = TrialProvider("Acme JSC", max_runs=3, state_path=state)
+    assert trial.check(FEATURE_FORECAST).runs_remaining == 3
+
+
+def test_a_corrupt_state_file_costs_no_runs(tmp_path: Path) -> None:
+    """Stronger than "not locked out": a damaged counter must not quietly
+    charge the customer for runs they never made."""
+    state = tmp_path / "s.json"
+    state.write_text("{ this is not json", encoding="utf-8")
+
+    trial = TrialProvider("Acme JSC", max_runs=3, state_path=state)
+    assert trial.check(FEATURE_FORECAST).runs_remaining == 3
+
+
+def test_the_licence_file_supplies_who_to_contact(tmp_path: Path) -> None:
+    """The refusal exists to tell the customer what to DO. A licence issued
+    with a specific contact must not be answered with the generic one."""
+    path = tmp_path / "licence.json"
+    path.write_text(json.dumps({
+        "licensee": "Acme JSC", "max_runs": 1,
+        "contact": "email trang@vendor.example",
+    }), encoding="utf-8")
+
+    trial = load_trial_from_file(path)
+    assert trial is not None
+    set_provider(trial)
+
+    enforce(FEATURE_FORECAST)
+    with pytest.raises(LicenseError) as excinfo:
+        enforce(FEATURE_FORECAST)
+    assert "trang@vendor.example" in str(excinfo.value)

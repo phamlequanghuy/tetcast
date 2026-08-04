@@ -222,6 +222,24 @@ The content is decided in `src/export/report.py` and drawn in
 rendering anything. A blocked run still produces a report — one that states the
 block and lists the errors, because an empty table would read as "no demand".
 
+## Privacy: what the engine does and does not do
+Runs entirely on your machine. Beyond that, two properties are **tested rather
+than promised** (`tests/test_privacy.py`):
+
+- **It writes no file you did not ask for.** A full forecast and every export
+  run with the working directory and temp folder redirected into a sandbox; the
+  test fails if a single file appears. Downloads in the UI are built in memory
+  (`src/export/in_memory.py`) and served as bytes, so a demand plan never lands
+  in the OS temp folder on its way to the browser.
+- **It opens no network connection.** The same run is repeated with the socket
+  layer made to raise. No telemetry, no licence server, no model download.
+
+Scope, stated so the claim stays honest: this covers THIS software. It cannot
+speak for your operating system, page file, antivirus or backups, nor for
+Streamlit's own upload buffering. The one deliberate incidental write is the
+licence trial counter, which holds a licensee name and a run count and is
+asserted to contain no customer data.
+
 ## Not built yet
 Tier 4 models (LSTM, GRU, N-BEATS, TFT) are registered scaffolds that raise
 `NotImplementedError`. Everything in CLAUDE.md section 8 now exists: CSV, Excel,

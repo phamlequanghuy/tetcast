@@ -220,13 +220,23 @@ _DRAW = {
 
 def render_pdf(report: Report, path: str | Path) -> str:
     """Draw a report model to ``path``. Returns the path written."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    render_pdf_to(report, path)
+    return str(path)
+
+
+def render_pdf_to(report: Report, target: Any) -> None:
+    """Draw a report to any PdfPages target: a path or an open file object.
+
+    The file-object form is what lets a download be served without the document
+    ever existing on disk (``export.in_memory``). Both forms run the identical
+    drawing code, so a privacy improvement cannot quietly change the output.
+    """
     plt = _pyplot()
     from matplotlib.backends.backend_pdf import PdfPages
 
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    with PdfPages(path) as pdf:
+    with PdfPages(target) as pdf:
         drawn = 0
         for section in report.sections:
             draw = _DRAW.get(section.kind)
@@ -240,7 +250,6 @@ def render_pdf(report: Report, path: str | Path) -> str:
             figure.text(0.05, 0.7, "This report has no content.", fontsize=12)
             pdf.savefig(figure)
             plt.close(figure)
-    return str(path)
 
 
 def export_pdf(

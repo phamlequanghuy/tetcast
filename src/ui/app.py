@@ -11,7 +11,6 @@ swapped for a web/SaaS front end without touching the core.
 from __future__ import annotations
 
 import sys
-import tempfile
 from pathlib import Path
 
 # `streamlit run src/ui/app.py` puts this file's directory on sys.path, not the
@@ -44,12 +43,15 @@ from src.comparison.report import (
     comparison_wide,
 )
 from src.comparison.scenarios import COL_SCENARIO, Scenario, run_scenarios
-from src.export.comparison_exporter import (
-    export_comparison_csv,
-    export_comparison_excel,
+from src.export.in_memory import (
+    comparison_csv_bytes,
+    comparison_excel_bytes,
+    forecast_csv_bytes,
+    forecast_excel_bytes,
+    powerbi_bytes,
+    report_pdf_bytes,
 )
-from src.export.csv_exporter import export_csv
-from src.export.pdf_exporter import PdfExportError, export_pdf
+from src.export.pdf_exporter import PdfExportError
 from src.export.report import lookup_volume, sku_volumes, volume_weighted_wmape
 from src.ingestion.data_type import SELL_IN, SELL_OUT
 from src.export.excel_exporter import export_excel
@@ -411,54 +413,62 @@ def _show_comparison(run) -> None:
 
 
 def _comparison_downloads(run) -> None:
-    """Write the comparison exports and offer them. Raises if not licensed."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_path = Path(tmp)
-        st.download_button(
-            "Download comparison (Excel)",
-            Path(export_comparison_excel(run, tmp_path / "comparison.xlsx")).read_bytes(),
-            "comparison.xlsx",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
-        st.download_button(
-            "Download comparison (CSV, long)",
-            Path(export_comparison_csv(run, tmp_path / "comparison.csv")).read_bytes(),
-            "comparison.csv", "text/csv",
-        )
+    """Offer the comparison exports. Built in memory — see export.in_memory."""
+    st.download_button(
+        "Download comparison (Excel)", comparison_excel_bytes(run),
+        "comparison.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+    st.download_button(
+        "Download comparison (CSV, long)", comparison_csv_bytes(run),
+        "comparison.csv", "text/csv",
+    )
 
 
 def _download_buttons(forecast: pd.DataFrame) -> None:
-    """Export via the engine exporters and offer the files for download."""
+    """Offer every export as a download.
+
+    Everything is built IN MEMORY. This used to write the forecast into a
+    temporary directory and read it back, which put a customer's demand plan on
+    disk on every download — briefly, in the OS temp folder, outside their
+    control. Nothing incidental is written now, and tests/test_privacy.py fails
+    if that changes.
+    """
     try:
-        _render_downloads(forecast)
+        st.download_button("Download CSV", forecast_csv_bytes(forecast),
+                           "forecast.csv", "text/csv")
+        st.download_button(
+            "Download Excel", forecast_excel_bytes(forecast), "forecast.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        powerbi = powerbi_bytes(forecast)
+        st.download_button("Download Power BI dataset (CSV)", powerbi["data"],
+                           "powerbi.csv", "text/csv")
+        st.download_button("Download Power BI schema (.md)", powerbi["schema"],
+                           "powerbi.schema.md", "text/markdown")
+        _report_download()
     except LicenseError as exc:
         _licence_refused(exc)
 
 
-def _render_downloads(forecast: pd.DataFrame) -> None:
-    """Write the export files and offer them. Raises if export is not licensed."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_path = Path(tmp)
-        st.download_button(
-            "Download CSV",
-            Path(export_csv(forecast, tmp_path / "forecast.csv")).read_bytes(),
-            "forecast.csv", "text/csv",
+def _report_download() -> None:
+    """The PDF report — the one export a planner hands to a director.
+
+    Built from what is already in session state, so it says exactly what the
+    screen says. A missing matplotlib is reported as a message rather than a
+    traceback: everything else on this page still works without it.
+    """
+    try:
+        pdf = report_pdf_bytes(
+            st.session_state["result"],
+            raw=st.session_state.get("raw_df"),
+            freq=st.session_state.get("freq", "W"),
         )
-        st.download_button(
-            "Download Excel",
-            Path(export_excel(forecast, tmp_path / "forecast.xlsx")).read_bytes(),
-            "forecast.xlsx",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
-        pbi = export_powerbi(forecast, tmp_path / "powerbi.csv")
-        st.download_button(
-            "Download Power BI dataset (CSV)",
-            Path(pbi["data"]).read_bytes(), "powerbi.csv", "text/csv",
-        )
-        st.download_button(
-            "Download Power BI schema (.md)",
-            Path(pbi["schema"]).read_bytes(), "powerbi.schema.md", "text/markdown",
-        )
+    except PdfExportError as exc:
+        st.info(f"PDF report unavailable: {exc}")
+        return
+    st.download_button("Download PDF report", pdf,
+                       "tet_forecast_report.pdf", "application/pdf")
 
 
 def main() -> None:

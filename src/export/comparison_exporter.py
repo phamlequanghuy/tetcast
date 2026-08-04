@@ -29,13 +29,34 @@ from src.comparison.scenarios import ComparisonRun
 from src.export.schema import COMPARISON_SCHEMA_VERSION, prepare_comparison_output
 
 
+def _comparison_frames(
+    run: ComparisonRun,
+    value_col: str = DEFAULT_VALUE_COLUMN,
+    baseline: Optional[str] = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """(long, summary, side-by-side) — the three views every export is built of.
+
+    Extracted so the file exporters and the in-memory ones (``export.in_memory``,
+    which serves downloads without touching disk) cannot drift into disagreeing
+    about what a comparison export contains.
+
+    Raises:
+        ValueError: If no scenario produced a forecast. Writing an empty
+            comparison would present "nothing ran" as "nothing to sell".
+    """
+    long = comparison_long(run)
+    if long.empty:
+        raise ValueError("No scenario produced a forecast; nothing to export.")
+    return long, comparison_summary(run, value_col, baseline), comparison_wide(
+        run, value_col, baseline
+    )
+
+
 def export_comparison_csv(
     run: ComparisonRun, path: str | Path, value_col: str = DEFAULT_VALUE_COLUMN
 ) -> str:
     """Write the long comparison table to CSV, through the output gate."""
-    long = comparison_long(run)
-    if long.empty:
-        raise ValueError("No scenario produced a forecast; nothing to export.")
+    long, _, _ = _comparison_frames(run, value_col)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     prepare_comparison_output(long).to_csv(path, index=False)
@@ -49,14 +70,10 @@ def export_comparison_excel(
     baseline: Optional[str] = None,
 ) -> str:
     """Write a summary / side-by-side / long workbook."""
-    long = comparison_long(run)
-    if long.empty:
-        raise ValueError("No scenario produced a forecast; nothing to export.")
+    long, summary, wide = _comparison_frames(run, value_col, baseline)
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    summary = comparison_summary(run, value_col, baseline)
-    wide = comparison_wide(run, value_col, baseline)
 
     with pd.ExcelWriter(path, engine="openpyxl") as writer:
         summary.to_excel(writer, sheet_name="summary", index=False)

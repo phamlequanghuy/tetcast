@@ -52,6 +52,11 @@ schema version are described in `src/__init__.py`.
   `export.report`. Content is decided in `src/export/report.py` and rendered
   separately, so what the document says is unit-tested without drawing it. A
   blocked run still produces a report stating the block.
+- In-memory exports (`src/export/in_memory.py`): every export available as
+  bytes, so serving a download never writes customer data to disk.
+- Verified privacy properties (`tests/test_privacy.py`): a full run plus every
+  export writes no file and opens no network connection, checked by filesystem
+  snapshot and by disabling the socket layer.
 - `run_forecast(selection_overrides=...)`, so a guard (or any selection setting)
   can be switched on per run and compared as a scenario rather than taken on
   trust.
@@ -65,6 +70,13 @@ schema version are described in `src/__init__.py`.
 
 ### Fixed
 
+- The UI download buttons wrote the forecast to a temporary directory and read
+  it back, putting a customer's demand plan on disk on every download. Downloads
+  are now built in memory.
+- `export_csv`, `export_excel` and `export_powerbi` raised when the target
+  directory did not exist, while the PDF and comparison exporters created it —
+  so exporting to `reports/2026/forecast.csv` worked or failed depending on the
+  format chosen.
 - Trial licences refused their own final run: the run was authorised from the
   count before increment but the returned status came from the count after it,
   so a 3-run trial delivered 2 and a 1-run licence refused everything.

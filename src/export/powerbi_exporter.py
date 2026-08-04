@@ -41,6 +41,11 @@ def export_powerbi(
     """
     out = prepare_output(df)
     path = Path(path)
+    # Create the directory the customer named. The PDF and comparison exporters
+    # already did this; CSV, Excel and Power BI raised instead, so exporting to
+    # `reports/2026/forecast.csv` worked or crashed depending on which format
+    # was chosen. Found by a privacy test that exported into a fresh folder.
+    path.parent.mkdir(parents=True, exist_ok=True)
 
     used_fmt = fmt
     if fmt == "parquet":

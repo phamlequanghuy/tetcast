@@ -18,4 +18,4 @@ against it, so it must be free to stay stable across engine releases.
 See CHANGELOG.md for the release history.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

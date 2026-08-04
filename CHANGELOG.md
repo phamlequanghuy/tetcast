@@ -9,6 +9,13 @@ schema version are described in `src/__init__.py`.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-08-04
+
+The commercial and reporting release. The engine gained a licensing seam, a
+report a planner can hand to a director, verified privacy properties, and — the
+theme of the release — several defaults that were CHANGED OR KEPT on the
+strength of measurement rather than argument.
+
 ### Added
 
 - Weekly aggregation as the default (`aggregation.default_freq: W`), with a

@@ -173,3 +173,46 @@ def test_shipped_config_loads_through_every_loader(
     assert isinstance(loaded, dict) and loaded
     for key in values:
         assert key in loaded, f"{name}.{key} missing after loading the real config"
+
+
+# --- gaps found by mutation testing (session 42) --------------------------------
+def test_omitting_one_key_does_not_drop_the_ones_after_it(tmp_path) -> None:
+    """A client config that sets only some keys must get ALL of them right.
+
+    The merge walks the DEFAULTS in order and skips keys the file omits. Turning
+    that skip into a stop looks harmless and is not: the first omitted key would
+    silently discard every later one, so a config setting only its last key
+    would appear to have no effect at all. Nothing caught that.
+    """
+    from src.config_io import load_section_config
+
+    config = tmp_path / "config.yaml"
+    config.write_text("demo:\n  third: 300\n", encoding="utf-8")
+
+    merged = load_section_config(
+        "demo", {"first": 1, "second": 2, "third": 3}, config
+    )
+    assert merged == {"first": 1, "second": 2, "third": 300}
+
+
+def test_the_shipped_config_file_is_actually_read() -> None:
+    """Pins that the default path resolves to the real file.
+
+    If CONFIG_PATH broke, every loader would fall back to its CODE defaults and
+    the suite would stay green — except that the code default for the
+    aggregation frequency is monthly while the shipped config says weekly, so
+    the product would silently revert to the one setting where session 33
+    measured the Tet advantage does not exist.
+    """
+    from src.aggregation.aggregator import (
+        _DEFAULT_AGGREGATION_CONFIG,
+        load_aggregation_config,
+    )
+    from src.config_io import CONFIG_PATH
+
+    assert CONFIG_PATH.exists(), f"shipped config not found at {CONFIG_PATH}"
+    assert load_aggregation_config()["default_freq"] == "W"
+    assert _DEFAULT_AGGREGATION_CONFIG["default_freq"] == "M", (
+        "the code default now equals the shipped value, which makes this test "
+        "unable to tell a working config read from a broken one"
+    )

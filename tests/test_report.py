@@ -20,6 +20,7 @@ import pandas as pd
 import pytest
 
 from src.export.report import (
+    DEFAULT_REPORT_CONFIG,
     KIND_CHART,
     KIND_KPIS,
     KIND_MESSAGES,
@@ -225,3 +226,104 @@ def test_a_malformed_config_falls_back_to_defaults(tmp_path: Path) -> None:
     config = tmp_path / "config.yaml"
     config.write_text("export:\n  report:\n   : : :\n", encoding="utf-8")
     assert load_report_config(config)["title"] == "Tet Demand Forecast"
+
+
+# --- 6. gaps found by mutation testing (session 42) ------------------------------
+def test_the_volume_ranking_actually_reads_the_volumes() -> None:
+    """The old ranking test passed even when every volume came back empty.
+
+    With all weights zero the sort is stable, so the dict order alone produced
+    the expected answer — a mutation that gutted `sku_volumes` survived. This
+    flips the volumes instead, so only real weighting gives the right order.
+    """
+    raw = _raw()
+    quantities = {"BIG": 1.0, "small": 999.0}          # deliberately inverted
+    raw["quantity"] = raw["sku"].map(quantities)
+
+    table = per_sku_table(_forecast(), _per_sku(), raw, limit=10)
+    assert list(table["SKU"]) == ["small", "BIG"]
+
+
+def test_a_sku_with_no_wmape_does_not_poison_the_headline() -> None:
+    """One un-scored SKU must not turn the whole summary into 'n/a'."""
+    per_sku = {**_per_sku(), "new_sku": {"best_model": "moving_average",
+                                         "wmape": float("nan")}}
+    volumes = pd.Series({"BIG": 1_000.0, "small": 10.0, "new_sku": 500.0})
+
+    assert volume_weighted_wmape(per_sku, volumes) == pytest.approx(0.105, abs=1e-2)
+
+
+def test_an_empty_forecast_reports_zero_periods() -> None:
+    """Reporting "1 period" for a run that produced nothing is a lie a reader
+    cannot detect."""
+    kpis = build_report(
+        _result(forecast=pd.DataFrame(), per_sku={}), raw=_raw()
+    ).section(KIND_KPIS).payload
+    assert kpis["Forecast periods"] == 0
+    assert kpis["Total forecast"] == 0.0
+
+
+def test_the_tet_window_column_is_populated() -> None:
+    """The Tet column is the reason the table exists; all-zeros would read as
+    "nothing sells at Tet" on a document about Tet."""
+    table = per_sku_table(_forecast(), _per_sku(), _raw(), limit=10).set_index("SKU")
+    assert table.loc["BIG", "Tet window"] == pytest.approx(1200.0)
+    assert table.loc["small", "Tet window"] == pytest.approx(10.0)
+
+
+def test_the_table_columns_are_what_the_reader_sees() -> None:
+    """These become the headers of the PDF table in front of a director."""
+    table = per_sku_table(_forecast(), _per_sku(), _raw(), limit=10)
+    assert list(table.columns) == [
+        "SKU", "Model", "WMAPE", "Tet WMAPE", "Forecast", "Tet window",
+        "Adjusted", "Bias flag",
+    ]
+
+
+def test_a_partial_final_month_is_dropped_too() -> None:
+    """The monthly branch had no test at all: a mutation that made the monthly
+    rule unreachable survived, leaving monthly data trimmed by the weekly rule."""
+    history = pd.DataFrame({
+        "date": pd.to_datetime(["2024-10-01", "2024-11-01", "2024-12-01"]),
+        "quantity": [700.0, 720.0, 90.0],
+    })
+    trimmed = drop_partial_final_period(history, pd.Timestamp("2024-12-04"), "M")
+    assert len(trimmed) == 2
+
+    kept = drop_partial_final_period(history, pd.Timestamp("2024-12-31"), "M")
+    assert len(kept) == 3
+
+
+def test_the_chart_really_trims_the_stub_bucket() -> None:
+    """End to end through chart_series, not just the helper.
+
+    A mutation that broke the date parsing made every date unreadable, so the
+    trim silently stopped happening — which is exactly the artefact this was
+    built to remove, back as if it had never been fixed.
+    """
+    raw = _raw(end="2024-12-31")                       # ends mid-week
+    series = chart_series(raw, _forecast(), "BIG", "W")
+    history = series["history"]
+
+    assert not history.empty
+    last, previous = history["quantity"].iloc[-1], history["quantity"].iloc[-2]
+    assert last == pytest.approx(previous), (
+        "the final bucket is a stub — history appears to collapse right before "
+        "the forecast starts"
+    )
+
+
+def test_the_warnings_reach_the_document() -> None:
+    """Switching the section ON was tested; carrying the messages was not."""
+    messages = [ValidationMessage("warning", "GAPS", "Two weeks missing.", "BIG")]
+    section = build_report(_result(warnings=messages), raw=_raw()).section(KIND_MESSAGES)
+    assert section.payload == messages
+
+
+def test_an_unknown_config_key_is_ignored() -> None:
+    """A typo in config must not inject a key the renderer never expects."""
+    report = build_report(
+        _result(), raw=_raw(),
+        config={**DEFAULT_REPORT_CONFIG, "chart_skus": 1},
+    )
+    assert len([s for s in report.sections if s.kind == KIND_CHART]) == 1

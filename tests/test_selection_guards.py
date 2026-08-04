@@ -28,6 +28,7 @@ import pandas as pd
 import pytest
 
 from src.selection.guards import (
+    DEFAULT_COMPLEXITY_ORDER,
     DEFAULT_GUARD_CONFIG,
     choose,
     evaluate_candidates,
@@ -360,3 +361,57 @@ def test_a_near_perfect_best_does_not_veto_the_whole_field() -> None:
 
     winner, _ = _decide(folds, overall, holdout_folds=1)
     assert winner in {"perfect", "good"}  # a decision was still possible
+
+
+# --- 7. gaps found by mutation testing (session 42) ------------------------------
+def test_the_complexity_order_names_real_models() -> None:
+    """A typo here is invisible and changes selection.
+
+    An unlisted name ranks as MOST complex, so misspelling `linear_regression`
+    would quietly demote it in every one-SE tie — with no error anywhere. A
+    mutation test survived exactly that, by corrupting each name in turn.
+    """
+    from src.models.registry import MODEL_REGISTRY
+
+    unknown = [n for n in DEFAULT_COMPLEXITY_ORDER if n not in MODEL_REGISTRY]
+    assert not unknown, f"complexity order names no model: {unknown}"
+
+
+def test_the_veto_band_is_as_wide_as_configured() -> None:
+    """Pins the guard's SENSITIVITY, not just its direction.
+
+    Every earlier veto test used an extreme (0.90 against 0.20), which survives
+    almost any change to the band arithmetic. These numbers sit either side of
+    the real limit: with the shipped 10% band the challenger is vetoed, and it
+    would survive a band twice as wide.
+    """
+    folds = {
+        "steady": [0.10, 0.10, 0.10, 0.10],
+        "challenger": [0.09, 0.09, 0.09, 0.15],
+    }
+    overall = {"steady": 0.10, "challenger": 0.09}
+
+    winner, note = _decide(folds, overall, holdout_folds=1)
+    assert winner == "steady", "a challenger 50% worse on the holdout survived"
+    assert "holdout veto" in note
+
+
+def test_a_challenger_inside_the_band_is_kept() -> None:
+    """The band has to admit as well as reject, or it is just a ban on losing."""
+    folds = {
+        "steady": [0.10, 0.10, 0.10, 0.10],
+        "challenger": [0.09, 0.09, 0.09, 0.105],
+    }
+    overall = {"steady": 0.10, "challenger": 0.09}
+    assert _decide(folds, overall, holdout_folds=1)[0] == "challenger"
+
+
+def test_the_note_credits_the_guard_that_actually_decided() -> None:
+    """The note reaches a planner in the per-SKU reason. Blaming the stability
+    penalty for a holdout veto's decision would send them to the wrong setting."""
+    folds = {"tree": [0.05, 0.05, 0.05, 0.90], "hw": [0.20, 0.20, 0.20, 0.22]}
+    overall = {"tree": 0.10, "hw": 0.21}
+
+    _, note = _decide(folds, overall, holdout_folds=1)      # stability OFF
+    assert "holdout veto" in note
+    assert "stability penalty" not in note

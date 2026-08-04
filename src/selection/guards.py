@@ -184,11 +184,6 @@ def split_folds(
     return everything[:-k], everything[-k:]
 
 
-def _finite_mean(values: Sequence[float]) -> Optional[float]:
-    finite = [v for v in values if np.isfinite(v)]
-    return float(np.mean(finite)) if finite else None
-
-
 def evaluate_candidates(
     measurements: dict[str, dict[str, Any]],
     config: Optional[dict[str, Any]] = None,

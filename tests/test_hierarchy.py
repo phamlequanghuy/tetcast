@@ -204,3 +204,63 @@ def test_the_registered_model_refuses_and_points_at_the_real_api() -> None:
         with pytest.raises(NotImplementedError) as excinfo:
             call()
         assert "src.hierarchy.reconcile" in str(excinfo.value)
+
+
+# --- gaps found by mutation testing (session 42) --------------------------------
+def test_every_adjacent_pair_of_levels_is_checked() -> None:
+    """The check walks parent/child pairs. Skipping one pair — comparing the
+    total against the SECOND level and never against the first — leaves a whole
+    level unchecked, which is the one thing this function exists to prevent.
+
+    The break is planted in the MIDDLE rung, and that detail is the whole test:
+    breaking the DEEPEST level is still visible when comparing the total against
+    it directly, so a walk that skips a rung would catch that one anyway and the
+    test would prove nothing. Verified both ways before keeping it — with the
+    middle level broken, the correct walk reports it and a rung-skipping walk
+    does not.
+    """
+    hierarchy, _ = reconcile(_forecast(), LEVELS)
+    broken = hierarchy.copy()
+    middle = broken[LEVEL_COLUMN] == LEVELS[0]
+    broken.loc[middle, "forecast"] = broken.loc[middle, "forecast"] * 1.5
+
+    codes = {m.code for m in coherence_report(broken, LEVELS)}
+    assert CODE_INCOHERENT in codes, "a level that no longer sums was reported as fine"
+
+
+def test_the_breach_test_is_relative_not_absolute() -> None:
+    """`tolerance` is a RELATIVE gap: a rounding-sized difference on a large
+    parent is noise, the same absolute difference on a tiny parent is not.
+
+    Multiplying by the scale instead of dividing passes every existing test,
+    because they all use gaps that are obviously huge or obviously nil.
+    """
+    hierarchy, _ = reconcile(_forecast(), LEVELS)
+
+    big = hierarchy.copy()
+    big["forecast"] = big["forecast"] * 1_000_000
+    deepest = big[LEVEL_COLUMN] == LEVELS[-1]
+    big.loc[deepest, "forecast"] += 0.001            # absolutely tiny, relatively nil
+    assert CODE_INCOHERENT not in {m.code for m in coherence_report(big, LEVELS)}
+
+    small = hierarchy.copy()
+    small["forecast"] = small["forecast"] / 1_000_000
+    deepest = small[LEVEL_COLUMN] == LEVELS[-1]
+    small.loc[deepest, "forecast"] *= 1.5            # absolutely tiny, relatively huge
+    assert CODE_INCOHERENT in {m.code for m in coherence_report(small, LEVELS)}
+
+
+def test_shares_that_already_sum_to_one_are_not_second_guessed() -> None:
+    """The allocator warns when shares do not sum to 1, because a board target
+    would then be under- or over-distributed. Warning on shares that DO sum to
+    one would train a planner to ignore the message."""
+    total = pd.DataFrame({"date": pd.to_datetime(["2025-01-06"]), "forecast": [1000.0]})
+    shares = pd.Series([0.6, 0.4], index=pd.Index(["North", "South"], name="region"))
+
+    _, clean = allocate_top_down(total, shares, levels=["region"])
+    assert not [m for m in clean if "sum" in m.message.lower()]
+
+    _, skewed = allocate_top_down(
+        total, pd.Series([0.6, 0.1], index=shares.index), levels=["region"]
+    )
+    assert [m for m in skewed if "sum" in m.message.lower()]

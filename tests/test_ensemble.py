@@ -243,3 +243,77 @@ def test_end_to_end_backtest_runs() -> None:
     )
     assert result["folds"]
     assert np.isfinite(result["metrics"]["wmape"])
+
+
+# --- gaps found by mutation testing (session 42) --------------------------------
+def test_inverse_error_weights_are_normalised() -> None:
+    """Weights are exposed for a planner to review, and a weighted average is
+    only an average if they sum to one.
+
+    NOTE ON A MUTANT THIS CANNOT KILL, checked by applying it by hand: changing
+    `value / total` to `value * total` inside `_backtest_weights` survives, and
+    no test can kill it. `fit` normalises the weights AGAIN before storing them,
+    so scaling them all by the same constant beforehand cancels out exactly.
+    That mutant is equivalent, not a gap — and the second normalisation is
+    therefore redundant, which is worth knowing before anyone "simplifies" it.
+
+    The assertion below is still worth having: it pins the invariant a planner
+    actually relies on, wherever the normalisation happens to live.
+    """
+    y, X = _series()
+    model = EnsembleForecaster(members=FAST, weighting="inverse_error").fit(y, X=X)
+
+    weights = model.get_weights()
+    assert weights, "no weights were produced"
+    assert sum(weights.values()) == pytest.approx(1.0)
+    assert all(0.0 <= w <= 1.0 for w in weights.values())
+
+
+def test_a_member_returning_the_wrong_length_is_dropped() -> None:
+    """A member whose output is finite but the wrong SHAPE must be discarded.
+
+    Accepting it would broadcast against the running total — either an error in
+    front of the customer or, worse, a silently reshaped forecast.
+    """
+    class WrongLength(BaseForecaster):
+        name, tier, requires_exog = "wrong_length", 1, False
+
+        def fit(self, y, X=None):
+            self._is_fitted = True
+            return self
+
+        def predict(self, horizon, X=None):
+            return np.ones(horizon + 2, dtype=float)   # finite, but too long
+
+    y, X = _series()
+    model = EnsembleForecaster(members=FAST).fit(y, X=X)
+    model._fitted["wrong_length"] = WrongLength().fit(y)
+    model._weights["wrong_length"] = 0.5
+
+    preds = model.predict(4, X=_future(n=4))
+    assert preds.shape == (4,)
+    assert np.isfinite(preds).all()
+
+
+def test_every_member_failing_at_predict_falls_back_instead_of_dividing_by_zero() -> None:
+    """With nothing left to average, the weight total is zero. Dividing by it
+    would hand the planner NaN dressed as a forecast."""
+    class Boom(BaseForecaster):
+        name, tier, requires_exog = "boom", 1, False
+
+        def fit(self, y, X=None):
+            self._is_fitted = True
+            return self
+
+        def predict(self, horizon, X=None):
+            raise RuntimeError("member exploded at predict time")
+
+    y, X = _series()
+    model = EnsembleForecaster(members=FAST).fit(y, X=X)
+    model._fitted = {"boom": Boom().fit(y)}
+    model._weights = {"boom": 1.0}
+
+    preds = model.predict(4, X=_future(n=4))
+    assert preds.shape == (4,)
+    assert np.isfinite(preds).all(), "an all-failed ensemble produced NaN"
+    assert (preds >= 0).all()

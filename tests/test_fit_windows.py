@@ -15,6 +15,8 @@ have to establish two things:
 from __future__ import annotations
 
 import numpy as np
+from dataclasses import replace
+
 import pandas as pd
 import pytest
 
@@ -29,7 +31,7 @@ from src.calendar.fit_windows import (
     windows_to_config,
 )
 from src.calendar.tet_lookup import get_tet_date
-from src.ingestion.validator import messages_with_code
+from src.ingestion.validator import LEVEL_INFO, LEVEL_WARNING, messages_with_code
 
 # Distinct shapes, none of which is the shipped profile.
 SHAPES = {
@@ -94,8 +96,14 @@ def test_recovers_the_windows_the_data_was_built_from(name: str) -> None:
     measured = _bounds(fit.windows)
     for phase, (start, end) in shape.items():
         got_start, got_end = measured[phase]
-        assert abs(got_start - start) <= 3, f"{phase} start {got_start} vs {start}"
-        assert abs(got_end - end) <= 3, f"{phase} end {got_end} vs {end}"
+        # EXACT, not within 3 days. Session 35 measured 0 days error on all
+        # eight boundaries for every shape here, so a +/-3 window was three days
+        # looser than the thing it was guarding — wide enough to hide an
+        # off-by-one in the boundary walk, which is exactly what a mutation
+        # survived. The noisy case below keeps a tolerance, because there the
+        # error is real.
+        assert got_start == start, f"{phase} start {got_start} vs {start}"
+        assert got_end == end, f"{phase} end {got_end} vs {end}"
 
 
 def test_the_fit_is_not_just_the_shipped_default() -> None:
@@ -264,3 +272,58 @@ def test_matching_windows_report_no_change() -> None:
     messages = compare_to_shipped(DEFAULT_PHASE_WINDOWS)
     assert messages[0].level == "info"
     assert "match" in messages[0].message
+
+
+# --- gaps found by mutation testing (session 42) --------------------------------
+def test_the_fitted_windows_are_ordered_and_do_not_overlap() -> None:
+    """A structural invariant, independent of any particular shape.
+
+    The phases describe one pass through a season: buildup, then peak, then the
+    holiday, then the collapse. If a fit ever produced a buildup that started
+    after its own peak, every downstream consumer — phase labelling, the models'
+    exog, the report's Tet window — would be quietly wrong, and no test asserted
+    the ordering at all.
+    """
+    for name, shape in SHAPES.items():
+        w = fit_phase_windows(_market(shape)).windows
+        boundaries = [
+            w.buildup_start, w.buildup_end, w.peak_start, w.peak_end,
+            w.holiday_start, w.holiday_end, w.collapse_start, w.collapse_end,
+        ]
+        assert boundaries == sorted(boundaries), f"{name}: windows out of order {boundaries}"
+        assert w.buildup_start < w.peak_start, name
+        assert w.peak_end < w.collapse_start, name
+
+
+def test_a_series_with_no_pre_tet_observations_is_refused() -> None:
+    """Every boundary is read off the PRE-Tet side of the curve. With nothing
+    there, the peak ratio is NaN and the walk would produce numbers out of
+    noise rather than refusing."""
+    frame = _market(SHAPES["very_late"])
+    frame = frame[pd.to_datetime(frame["date"]).dt.month.isin([4, 5, 6, 7])]
+
+    fit = fit_phase_windows(frame)
+    assert fit.fitted is False
+    assert any(m.code in {CODE_NO_TET_SIGNAL, CODE_TOO_FEW_SEASONS} for m in fit.messages)
+
+
+def test_a_series_that_is_all_zeros_is_refused_not_divided_by() -> None:
+    """The curve is demand divided by the baseline. A zero baseline would make
+    every ratio infinite and the fit meaningless rather than absent."""
+    frame = _market(SHAPES["very_early"])
+    frame["quantity"] = 0.0
+
+    fit = fit_phase_windows(frame)
+    assert fit.fitted is False
+    assert fit.windows == TetPhaseWindows()      # the shipped profile, untouched
+
+
+def test_a_large_gap_is_a_warning_and_a_small_one_is_not() -> None:
+    """`compare_to_shipped` grades by how far the fit moved. The 14-day boundary
+    decides whether a planner is told to look, so both sides of it are pinned."""
+    shipped = TetPhaseWindows()
+    moved_a_lot = replace(shipped, peak_start=shipped.peak_start - 14)
+    moved_a_little = replace(shipped, peak_start=shipped.peak_start - 13)
+
+    assert compare_to_shipped(moved_a_lot, shipped)[0].level == LEVEL_WARNING
+    assert compare_to_shipped(moved_a_little, shipped)[0].level == LEVEL_INFO

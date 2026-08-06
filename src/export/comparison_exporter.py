@@ -87,7 +87,7 @@ def export_comparison_excel(
 def comparison_schema_markdown() -> str:
     """Describe the comparison contract for whoever connects a report to it."""
     return "\n".join([
-        f"# FMCG Tet Forecast — scenario comparison schema "
+        f"# TetCast — scenario comparison schema "
         f"(version {COMPARISON_SCHEMA_VERSION})",
         "",
         "The `long` table is the single-forecast output schema with one extra",

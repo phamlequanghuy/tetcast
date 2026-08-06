@@ -1,4 +1,6 @@
-# FMCG Tet Demand Forecast Framework
+# TetCast
+
+*Tet-aware demand forecasting for Vietnamese FMCG.*
 
 A pluggable, config-driven demand-forecasting framework for Vietnamese FMCG,
 specialized for the hardest part of the year — the shifting **Lunar New Year

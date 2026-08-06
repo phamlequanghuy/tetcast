@@ -473,9 +473,9 @@ def _report_download() -> None:
 
 def main() -> None:
     """Render the app. Pure UI: it only calls engine functions."""
-    st.set_page_config(page_title="FMCG Tet Demand Forecast", layout="wide")
+    st.set_page_config(page_title="TetCast", layout="wide")
     _inject_css()
-    st.title("FMCG Tet Demand Forecast")
+    st.title("TetCast")
     st.caption(
         "Tet-aware demand forecasting for FMCG — upload your sales data and get "
         "per-SKU forecasts that account for the shifting Lunar New Year."

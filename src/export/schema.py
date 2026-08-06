@@ -143,7 +143,7 @@ def prepare_comparison_output(df: pd.DataFrame) -> pd.DataFrame:
 def schema_markdown(df: pd.DataFrame) -> str:
     """A markdown description of the exported schema (for customers to map)."""
     lines = [
-        f"# FMCG Tet Forecast — output schema (version {OUTPUT_SCHEMA_VERSION})",
+        f"# TetCast — output schema (version {OUTPUT_SCHEMA_VERSION})",
         "",
         "Stable, long-format dataset. Connect Power BI directly to the data file.",
         "Column names and order are part of the contract and will not change "

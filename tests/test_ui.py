@@ -222,7 +222,7 @@ def test_ui_app_runs_clean() -> None:
 
     at = AppTest.from_file(str(_APP_PATH)).run(timeout=60)
     assert not at.exception, at.exception
-    assert at.title[0].value == "FMCG Tet Demand Forecast"
+    assert at.title[0].value == "TetCast"
 
 
 # --- The full render path, driven end to end -----------------------------------

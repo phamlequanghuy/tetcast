@@ -1,4 +1,4 @@
-# CLAUDE.md — FMCG Tet Demand Forecast Framework
+# CLAUDE.md — TetCast (FMCG Tet demand forecast framework)
 
 > Working language note: All project artifacts (code, file names, comments, docstrings,
 > commit messages, UI text, README, docs, variable names) MUST be in **English only**.

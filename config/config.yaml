@@ -1,4 +1,4 @@
-# FMCG Tet Demand Forecast Framework - configuration
+# TetCast - configuration
 # Config-driven by design: thresholds and data semantics live here, not in code.
 
 # Data semantics: is the loaded data sell-in (sales to distributors) or

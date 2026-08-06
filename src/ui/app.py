@@ -52,7 +52,12 @@ from src.export.in_memory import (
     report_pdf_bytes,
 )
 from src.export.pdf_exporter import PdfExportError
-from src.export.report import lookup_volume, sku_volumes, volume_weighted_wmape
+from src.export.report import (
+    drop_partial_final_period,
+    lookup_volume,
+    sku_volumes,
+    volume_weighted_wmape,
+)
 from src.ingestion.data_type import SELL_IN, SELL_OUT
 from src.export.excel_exporter import export_excel
 from src.export.powerbi_exporter import export_powerbi
@@ -225,12 +230,23 @@ def chart_data(raw_df: pd.DataFrame, freq: str, forecast: pd.DataFrame, sku: str
     still-uncleaned upload, so it meets whatever bad dates the file contained
     before the pipeline's cleaning has been applied. It is separated from the
     rendering precisely so it can be tested against dirty input.
+
+    It also drops a trailing period the data does not fully cover, using the
+    same engine helper the PDF report uses. Sales history almost never ends on
+    a period boundary, and that last stub bucket — a day or two of sales — plots
+    as demand falling off a cliff immediately before the forecast begins. It is
+    an artefact of when the export was taken, and the first thing anyone looking
+    at the screen asks about.
     """
     history = aggregate_sales(raw_df, freq=freq, group_cols=["sku"])
     history = (
         history[history["sku"] == sku][["date", "quantity"]]
         .dropna(subset=["date"])
-        .rename(columns={"quantity": "history"})
+        .sort_values("date")
+    )
+    raw_dates = pd.to_datetime(raw_df["date"], format="mixed", errors="coerce")
+    history = drop_partial_final_period(history, raw_dates.max(), freq).rename(
+        columns={"quantity": "history"}
     )
     future = forecast[forecast["sku"] == sku][
         ["date", "baseline_forecast", "adjusted_forecast"]

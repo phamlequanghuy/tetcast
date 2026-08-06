@@ -354,3 +354,28 @@ def test_showing_the_licence_does_not_spend_a_run(tmp_path, _open_build) -> None
     assert not at.exception, at.exception
     assert any("Acme JSC" in msg.value for msg in at.info), "licence panel missing"
     assert not state.exists(), "displaying the licence consumed a run"
+
+
+def test_the_chart_drops_a_partial_final_period() -> None:
+    """The artefact fixed for the PDF report in session 40 lived here too.
+
+    Uploaded sales almost never end on a period boundary, so the last weekly
+    bucket held a day or two and plotted as demand collapsing right before the
+    forecast starts — on the screen a planner demos from. Same engine helper as
+    the report, so the two cannot diverge on what "history" means.
+    """
+    raw = _raw(skus=("BIG",), n_years=3)
+    raw = raw[raw["date"] <= "2022-12-28"]          # ends mid-week, on a Wednesday
+
+    long = ui.chart_data(raw, "W", _forecast(), "BIG")
+    history = long[long["series"] == "history"].sort_values("date")
+
+    assert len(history) > 10
+    last, previous = history["value"].iloc[-1], history["value"].iloc[-2]
+    # Without the fix the stub bucket holds 3 days of a 7-day week and comes out
+    # at 43% of the previous one; with it, complete buckets match exactly. A
+    # tight tolerance is what makes this test able to tell those apart.
+    assert last == pytest.approx(previous, rel=0.15), (
+        f"final bucket {last:.0f} against {previous:.0f} — the stub period is "
+        "still being plotted as a demand collapse"
+    )

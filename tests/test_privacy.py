@@ -201,3 +201,174 @@ def test_the_pdf_built_in_memory_is_a_real_document() -> None:
 
     assert pdf.startswith(b"%PDF")
     assert len(pdf) > 5_000, "suspiciously small for a charted report"
+
+
+# --- the in-memory exports ARE the exports (session 42 mutation gaps) ------------
+# Only CSV and Power BI were compared byte-for-byte against the file exporters.
+# Excel, the comparison exports and the PDF were merely smelled ("starts with PK",
+# "starts with %PDF"), so almost any mutation inside those functions survived —
+# 30 of 46, the worst score in the codebase. These close that: whatever the
+# customer downloads must be what the file exporter would have written.
+def _workbook(data: bytes) -> dict:
+    """Sheet name -> rows, so two workbooks can be compared by CONTENT.
+
+    Not by raw bytes: an xlsx embeds a creation timestamp, so identical
+    spreadsheets differ as files. Content equality is the property that matters
+    and the one a mutation would break.
+    """
+    import io as _io
+
+    from openpyxl import load_workbook
+
+    book = load_workbook(_io.BytesIO(data))
+    return {
+        name: [tuple(row) for row in book[name].iter_rows(values_only=True)]
+        for name in book.sheetnames
+    }
+
+
+def test_the_in_memory_workbook_matches_the_file_exporter(tmp_path: Path) -> None:
+    from src.export.excel_exporter import export_excel
+
+    result = run_forecast(_raw(), freq="W", horizon=4,
+                          candidate_models=["moving_average"])
+    forecast = result["forecast"]
+
+    on_disk = Path(export_excel(forecast, tmp_path / "f.xlsx"))
+    assert _workbook(on_disk.read_bytes()) == _workbook(forecast_excel_bytes(forecast))
+
+
+def test_the_in_memory_comparison_exports_match_the_file_exporters(tmp_path: Path) -> None:
+    from src.comparison.scenarios import Scenario, run_scenarios
+    from src.export.comparison_exporter import (
+        export_comparison_csv,
+        export_comparison_excel,
+    )
+    from src.export.in_memory import comparison_csv_bytes, comparison_excel_bytes
+
+    run = run_scenarios(
+        _raw(),
+        [Scenario("Base", "As-is."), Scenario("MA", "Forced moving average.",
+                                              {"candidate_models": ["moving_average"]})],
+        freq="W", horizon=4, candidate_models=["moving_average"],
+    )
+
+    csv_path = Path(export_comparison_csv(run, tmp_path / "c.csv"))
+    assert csv_path.read_bytes().replace(b"\r\n", b"\n") == \
+        comparison_csv_bytes(run).replace(b"\r\n", b"\n")
+
+    xlsx_path = Path(export_comparison_excel(run, tmp_path / "c.xlsx"))
+    assert _workbook(xlsx_path.read_bytes()) == _workbook(comparison_excel_bytes(run))
+
+
+def test_the_in_memory_pdf_is_the_same_document_as_the_file_one(tmp_path: Path) -> None:
+    """A PDF embeds a creation date, so the bytes cannot match exactly. Size is
+    the discriminating property available without a PDF parser: dropping a
+    section or a chart changes it by kilobytes, while the timestamp differs by
+    a handful of bytes."""
+    from src.export.pdf_exporter import export_pdf
+
+    raw = _raw()
+    result = run_forecast(raw, freq="W", horizon=4,
+                          candidate_models=["moving_average"])
+
+    on_disk = Path(export_pdf(result, tmp_path / "r.pdf", raw=raw, freq="W"))
+    in_memory = report_pdf_bytes(result, raw=raw, freq="W")
+
+    assert in_memory.startswith(b"%PDF")
+    file_size = on_disk.stat().st_size
+    assert abs(len(in_memory) - file_size) < file_size * 0.02, (
+        f"in-memory PDF is {len(in_memory)} bytes against {file_size} on disk — "
+        "the two paths are producing different documents"
+    )
+
+
+def test_the_in_memory_workbook_carries_the_wide_sheet_when_asked(tmp_path: Path) -> None:
+    """The optional wide sheet ships OFF, so nothing exercised that branch and
+    every mutation inside it survived. A client who turns it on gets it from the
+    download button, not only from a written file."""
+    from src.export.excel_exporter import export_excel
+
+    result = run_forecast(_raw(), freq="W", horizon=4,
+                          candidate_models=["moving_average"])
+    forecast = result["forecast"]
+
+    on_disk = _workbook(
+        Path(export_excel(forecast, tmp_path / "w.xlsx", include_wide=True)).read_bytes()
+    )
+    in_memory = _workbook(forecast_excel_bytes(forecast, include_wide=True))
+
+    assert "wide" in in_memory, "the wide sheet was requested and is missing"
+    assert in_memory == on_disk
+
+    # And via CONFIG rather than the argument, which is how a client turns it on.
+    # Passing include_wide=True explicitly skips the config read entirely, so on
+    # its own the check above cannot tell a working read from a broken one.
+    from_config = _workbook(
+        forecast_excel_bytes(forecast, config={"include_wide_sheet": True})
+    )
+    assert "wide" in from_config, "the config key no longer reaches the workbook"
+
+
+def test_the_in_memory_pdf_is_gated_like_every_other_export() -> None:
+    """`report_pdf_bytes` runs the forecast through prepare_output purely for the
+    side effect — the output gate AND the licence check. Lose that call and the
+    UI's PDF download becomes the one export that escapes both, because
+    build_report will happily produce the document regardless.
+
+    The existing licence test covers export_pdf, the FILE path. This covers the
+    one the download button actually uses.
+    """
+    from src.licensing import (
+        LicenseError,
+        LicenseProvider,
+        LicenseStatus,
+        reset_provider,
+        set_provider,
+    )
+
+    class Denied(LicenseProvider):
+        def check(self, feature: str) -> LicenseStatus:
+            return LicenseStatus(allowed=False, reason="Trial expired; call sales.")
+
+    raw = _raw()
+    result = run_forecast(raw, freq="W", horizon=4,
+                          candidate_models=["moving_average"])
+
+    set_provider(Denied())
+    try:
+        with pytest.raises(LicenseError):
+            report_pdf_bytes(result, raw=raw, freq="W")
+    finally:
+        reset_provider()
+
+
+def test_the_in_memory_pdf_refuses_a_forecast_the_output_gate_would_reject() -> None:
+    """Same call, other half of its job: a PDF must not carry a shape the CSV
+    export would have rejected."""
+    raw = _raw()
+    result = run_forecast(raw, freq="W", horizon=4,
+                          candidate_models=["moving_average"])
+    result["forecast"] = result["forecast"].drop(columns=["best_model"])
+
+    with pytest.raises(KeyError):
+        report_pdf_bytes(result, raw=raw, freq="W")
+
+
+def test_the_in_memory_pdf_renders_a_run_that_produced_no_rows() -> None:
+    """An unblocked run can still come back empty. The gate is skipped for it on
+    purpose — prepare_output on a frame with no columns would raise — and the
+    document should say "no SKUs", not fail.
+
+    This is also what distinguishes the guard from a weaker one: `and` skips the
+    gate for an empty frame, `or` would push it through and crash here. The frame
+    has to be empty of COLUMNS as well as rows — a zero-row slice keeps its
+    columns, so prepare_output accepts it and both versions behave identically.
+    """
+    raw = _raw()
+    result = run_forecast(raw, freq="W", horizon=4,
+                          candidate_models=["moving_average"])
+    result["forecast"] = pd.DataFrame()          # no rows AND no columns
+
+    pdf = report_pdf_bytes(result, raw=raw, freq="W")
+    assert pdf.startswith(b"%PDF")

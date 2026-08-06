@@ -307,3 +307,88 @@ def test_boosting_models_are_not_default_selection_candidates() -> None:
         "a Tier 3 model entered the default candidate list — re-run "
         "tests/accuracy/run_accuracy.py and check it actually helps first"
     )
+
+
+# --- gaps found by mutation testing (session 42) --------------------------------
+@pytest.mark.parametrize("cls", MODELS, ids=IDS)
+def test_the_training_size_check_counts_ROWS_not_columns(cls) -> None:
+    """`features.shape[0] < _MIN_TRAINING_ROWS` guards against fitting a tree on
+    almost no data. Reading shape[1] counts FEATURES instead, and the two only
+    diverge when a model is configured with many lags on a short series — which
+    is exactly the situation where fitting is least defensible.
+
+    The fixture is built to separate them: 10 periods with `lags=6` yields
+    4 training rows (below the guard) and 9 feature columns (above it). A first
+    attempt used a wide block of extra driver columns and did NOT discriminate,
+    because build_tet_exog keeps only the Tet features and drops the rest — both
+    readings then fell back and the test proved nothing.
+    """
+    dates = pd.date_range("2024-08-01", periods=10, freq="MS")
+    y = np.arange(10, dtype=float) + 100.0
+    X = pd.DataFrame({"date": dates, "tet_phase": [tet_phase(d.date()) for d in dates]})
+
+    model = cls(config={"lags": 6}).fit(y, X=X)
+    assert model.used_fallback is True, (
+        "fitted a gradient-boosted tree on 4 rows because the guard counted "
+        "columns instead"
+    )
+
+
+@pytest.mark.parametrize("cls", MODELS, ids=IDS)
+def test_a_non_finite_prediction_does_not_poison_the_recursion(cls) -> None:
+    """The forecast is recursive: each prediction is appended to the window that
+    produces the next one. Substituting None for a non-finite value would put
+    None into that window and every later period is built on it."""
+    class NaNModel:
+        def predict(self, rows):
+            return np.array([float("nan")])
+
+    y, X = _series()
+    model = cls().fit(y, X=X)
+    model._model = NaNModel()
+
+    preds = model.predict(4, X=_future(n=4))
+    assert preds.shape == (4,)
+    assert np.isfinite(preds).all(), "a NaN prediction leaked into the forecast"
+
+
+@pytest.mark.parametrize("cls", MODELS, ids=IDS)
+def test_a_tet_phase_absent_from_the_horizon_is_encoded_as_ABSENT(cls) -> None:
+    """Columns missing at predict time are filled with 0, and the value matters.
+
+    The one-hot emits a column per phase it OBSERVES, so a horizon that contains
+    no Tet at all is missing those columns entirely. Filling them with 1 would
+    tell the model every Tet phase is active at once, and a quiet mid-year
+    horizon would be forecast as though it were the Tet peak.
+    """
+    y, X = _series(tet_lift=200.0)
+    model = cls().fit(y, X=X)
+    if model.used_fallback:
+        pytest.skip("library unavailable; the encoding path is not exercised")
+
+    quiet = pd.date_range("2025-06-01", periods=3, freq="MS")
+    quiet_exog = pd.DataFrame(
+        {"date": quiet, "tet_phase": [tet_phase(d.date()) for d in quiet]}
+    )
+    assert set(quiet_exog["tet_phase"]) == {"normal"}, "fixture must be Tet-free"
+
+    preds = model.predict(3, X=quiet_exog)
+    tet_level = float(np.max(y))
+    assert preds.max() < tet_level * 0.9, (
+        f"a Tet-free horizon forecast at {preds.max():.0f} against a Tet peak of "
+        f"{tet_level:.0f} — missing phase columns are being read as present"
+    )
+
+
+@pytest.mark.parametrize("cls", MODELS, ids=IDS)
+def test_a_zero_demand_series_falls_back_to_zero_not_one(cls) -> None:
+    """The fallback floor is 0. Making it 1 invents a unit of demand for a SKU
+    that sells nothing — small per period, and wrong in every one of them."""
+    y = np.zeros(6)
+    X = pd.DataFrame({"date": pd.date_range("2024-01-01", periods=6, freq="MS"),
+                      "tet_phase": ["normal"] * 6})
+
+    model = cls().fit(y, X=X)
+    preds = model.predict(3, X=_future(n=3))
+    assert model.used_fallback is True
+    assert preds.tolist() == [0.0, 0.0, 0.0]

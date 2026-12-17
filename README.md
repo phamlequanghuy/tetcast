@@ -183,8 +183,8 @@ The export schema is versioned separately (`OUTPUT_SCHEMA_VERSION`) so Power BI
 reports built against it stay stable across engine releases.
 
 ## Licensing
-This is proprietary software — see `LICENSE`. It is not open-source, and use
-requires a written agreement.
+TetCast is free and open source under the MIT License (see `LICENSE`).
+Anyone may use, copy, modify and distribute it, including for commercial work.
 
 The engine ships with **no restrictions**: with no licence provider registered,
 `src/licensing` allows everything and records nothing, so the open build and a

@@ -9,6 +9,10 @@ schema version are described in `src/__init__.py`.
 
 ## [Unreleased]
 
+### Changed
+- Licence: TetCast is now free and open source under the MIT License (2026-12-17).
+  The previous proprietary licence no longer applies.
+
 ## [0.2.0] - 2026-08-04
 
 The commercial and reporting release. The engine gained a licensing seam, a
